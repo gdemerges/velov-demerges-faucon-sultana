@@ -500,12 +500,24 @@ export IP=$(./scripts/task_ip.sh) && curl -s http://$IP:8000/ready
 
 Sous zsh, lancer ces commandes dans `bash` : zsh ne découpe pas `$TAGS` en plusieurs mots.
 
-Non fait (Should) : l'image ARM64 (les tarifs Graviton sont dans `docs/couts.md`, le p95 n'est pas mesuré), le
-batch horaire, l'audit d'une définition de tâche.
+**Should** (détails et mesures : [docs/couts.md](docs/couts.md), section 5) :
+
+| Should | Résultat |
+|---|---|
+| ARM64, tâche sur Graviton | image `<commit>-arm64`, service `api-arm64` (`deploy/ecs/taskdef-arm64.json`) : p95 130 ms contre 160 ms en x86, 6 ms dans l'API contre 12,5 ms, 19,65 $ contre 23,62 $ par mois |
+| Batch horaire planifié | `python -m velov.batch` lancé par EventBridge Scheduler (`cron(5 * * * ? *)`) : 457 stations écrites dans `s3://velov-models-b04/predictions/<jour>/<heure>.csv` ; 3,6 à 3,7 s de travail, 40 à 49 s de tâche, ~0,23 $/mois ; planification désactivée en fin de séance |
+| Audit d'une définition de tâche écrite par une IA | [docs/audit_tp7.md](docs/audit_tp7.md) : six défauts, chacun avec sa correction et sa raison. Les trois premiers sont confirmés par le refus d'AWS à l'enregistrement, et l'absence de curl dans l'image a été vérifiée |
+
+```bash
+./scripts/batch_schedule.sh enable                        # disable en fin de séance
+aws s3 ls s3://velov-models-$B/predictions/ --recursive    # un fichier par heure
+```
 
 IA déclarée (TP7) : Claude Code (Opus 5.5) a intégré les fichiers fournis (`s7-prep`) et branché `MODEL_URI` dans
-l'API ONNX. Il a aussi créé les ressources AWS par la CLI, lancé la mesure, lu les tarifs dans l'API Price List et
-rédigé `docs/couts.md`, l'ADR-0006 et cette section.
+l'API ONNX. Il a écrit `velov.batch` et ses tests, ainsi que les gabarits du batch, du scheduler et de la tâche ARM64,
+et a étendu `teardown.sh`. Il a aussi créé les ressources AWS par la CLI, lancé les mesures, lu les tarifs dans l'API
+Price List et rédigé `docs/couts.md`, l'ADR-0006 et cette section. Il a aussi produit la définition de tâche « écrite
+par une IA » (`exercices/s7_audit/`) et rédigé son audit, avec l'accord du binôme.
 
 Vérifications :
 - pytest et ruff ;

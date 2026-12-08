@@ -58,7 +58,7 @@ Type=TERM_MATCH,Field=usagetype,Value=EUN1-Fargate-vCPU-Hours:perCPU`, et de mê
 |---|---|---|
 | Tâche Fargate | 0,5 vCPU / 1 Go, x86, 1 tâche | `deploy/ecs/taskdef.json` |
 | Prix Fargate x86 | 0,0445 $/vCPU-h + 0,0049 $/Go-h, soit **0,02715 $/h** par tâche | Price List `EUN1-Fargate-*` |
-| Prix Fargate ARM (Should, non déployé) | 0,0356 $/vCPU-h + 0,00392 $/Go-h, soit 0,02172 $/h | Price List `EUN1-Fargate-ARM-*` |
+| Prix Fargate ARM (Graviton, section 5) | 0,0356 $/vCPU-h + 0,00392 $/Go-h, soit 0,02172 $/h | Price List `EUN1-Fargate-ARM-*` |
 | Heures allumées par mois | 730 (service toujours disponible, l'application est utilisée jour et nuit) | choix |
 | Capacité d'une tâche sous le SLO | ~20 req/s | **supposée**, voir section 1 |
 | Requêtes par mois | 0,26 M / 2,6 M / 26 M (0,1, 1 et 10 req/s en moyenne) | voir section 3 |
@@ -105,9 +105,72 @@ Comparaisons, mêmes tarifs :
 - **Lambda** (1 Go, ~20 ms facturés par requête, hypothèse tirée des 13 ms mesurés dans l'API) : 0,14 $, 1,39 $ et
   13,87 $ de calcul aux trois niveaux. Elle est moins chère tant que le trafic moyen reste sous **~17 req/s
   (44 M de requêtes par mois)** : au-delà, une tâche Fargate allumée en permanence coûte moins cher.
-- **Batch horaire** (une tâche de 2 min par heure qui écrit les prédictions de toutes les stations sur S3) :
-  ~0,66 $/mois.
-- **ARM (Graviton)** : 15,86 $ au lieu de 19,82 $ par tâche et par mois (−20 %), p95 non mesuré.
+- **Batch horaire** (une tâche par heure qui écrit les prédictions de toutes les stations sur S3) : **~0,23 $/mois**,
+  mesuré (section 5).
+- **ARM (Graviton)** : **19,65 $ au lieu de 23,62 $** au niveau nominal (−17 %), avec un p95 meilleur (130 ms contre
+  160 ms), mesuré (section 5).
 
 Décision et raisons pour lesquelles l'option la moins chère n'est pas retenue : voir
 [ADR-0006](adr/0006-deploiement-cloud.md).
+
+## 5. Should : ARM64 et batch horaire, mesurés le 08/12/2026
+
+### ARM64 (Graviton) face à x86
+
+Même commit pour l'API (images `velov-api-b04:2c29090` en x86, `760818a-arm64` en ARM : seul `velov/batch.py`
+diffère), même modèle lu sur S3 (`models/v0.2.0`), même taille de tâche (0,5 vCPU / 1 Go), deux services allumés
+en même temps (`api` et `api-arm64`, gabarit `deploy/ecs/taskdef-arm64.json`). Même commande Locust depuis le poste,
+x86 puis ARM, l'une après l'autre (13 h 53 à 13 h 57 UTC). CSV bruts : `reports/cloud_x86_*.csv`, `reports/cloud_arm64_*.csv`.
+
+| `/v1/predict`, 10 usagers, 2 min | x86 (`X86_64`) | ARM (`ARM64`) |
+|---|---|---|
+| Requêtes / erreurs | 976 / 0 | 1 007 / 0 |
+| Débit (req/s) | 8,2 | 8,4 |
+| p50 / p95 / p99 (ms) | 62 / **160** / 230 | 52 / **130** / 140 |
+| Temps dans l'API, `X-Process-Time-Ms` sur 20 requêtes, p50 / max (ms) | 12,5 / 13,3 | **6,1** / 11,4 |
+| Prix de la tâche | 0,02715 $/h, 19,82 $/mois | 0,02172 $/h, **15,86 $/mois** |
+| Coût mensuel au niveau nominal (tâche + IPv4 + ECR + journaux) | 23,62 $ | **19,65 $** (−17 %) |
+
+Le p95 x86 retrouve celui de la première mesure (160 ms) : la mesure est reproductible. Graviton passe deux fois
+moins de temps dans l'API (onnxruntime et pandas ont des chemins optimisés pour ARM) et coûte 20 % de moins par
+heure. La moitié du p95 restant est du réseau, identique sur les deux architectures. L'image ARM se construit
+nativement sur le Mac (pas d'émulation), en 1 minute au lieu de plusieurs.
+
+Non mesuré : la capacité de chacune sous le SLO. Si l'écart de temps dans l'API se confirme sous charge, une
+tâche ARM tiendrait environ deux fois plus de req/s, ce qui retarderait d'autant le passage à deux tâches au niveau pic.
+
+### Batch horaire planifié
+
+`python -m velov.batch` (même image, autre commande) relève l'état de toutes les stations (open data Grand Lyon,
+la source de la collecte depuis S3) et la météo. Il charge le modèle comme l'API et écrit un CSV par heure dans
+`s3://velov-models-b04/predictions/<AAAA-MM-JJ>/<HH>.csv`.
+
+- **Déclenchement** : EventBridge Scheduler `velov-batch-b04`, `cron(5 * * * ? *)` UTC. Le rôle
+  `velov-scheduler-b04` ne peut lancer que cette famille de tâches, dans ce cluster.
+- **Tâche** : 0,25 vCPU / 0,5 Go (`deploy/ecs/taskdef-batch.json`). Le rôle `velov-batch-b04` lit `models/*` et
+  écrit `predictions/*`, rien d'autre. Son groupe de sécurité n'a aucune règle d'entrée.
+
+Mesures (horodatages ECS `describe-tasks` et journal `/velov/b04`, préfixe `batch`). Les deux tâches portent bien
+les tags `Project=velov` et `Owner=b04` (`describe-tasks --include TAGS`) :
+
+| Run | Lancement | Tirage de l'image | Conteneur (démarrage → sortie) | Travail utile (journal) | Tâche facturée (tirage → arrêt) | Lignes |
+|---|---|---|---|---|---|---|
+| Manuel, `run-task`, 13 h 50 UTC | 10 s | 4,3 s | 12,4 s | 3,7 s (modèle 1,9 s, relevé 1,6 s, prédiction et écriture 0,3 s) | 40 s, **facturée 60 s** (minimum Fargate) | 457 |
+| Planifié (`startedBy: chronos-schedule/velov-batch-b04`), 14 h 05 UTC | 10 s (tâche créée 15 s après l'heure prévue) | 4,9 s | 15,8 s | 3,6 s (modèle 2,5 s, relevé 0,7 s, prédiction et écriture 0,4 s) | 49 s, **facturée 60 s** | 457 |
+
+Coût mensuel (730 runs) :
+
+| Poste | Calcul | $/mois |
+|---|---|---|
+| Fargate 0,25 vCPU / 0,5 Go | 0,013575 $/h × 1 min (minimum facturé) × 730 | 0,17 |
+| IPv4 publique pendant la tâche | 0,005 $/h × 45 s × 730 | 0,05 |
+| S3 : 1 PUT + 1 LIST par run, 2 GET | 0,005 $ / 1 000 requêtes | 0,01 |
+| Stockage des CSV (33 Ko par heure, 24 Mo par mois cumulés) et journaux | | < 0,01 |
+| **Total** | | **~0,23 $** |
+
+C'est 100 fois moins cher que le service toujours allumé (23,62 $). Mais ce n'est pas le même produit : le batch
+ne prédit qu'à partir du relevé de l'heure pleine (voir ADR-0006). Le coût est fixé par le minimum facturé
+d'une minute, pas par le travail (3,7 s) : rendre le batch plus rapide ne coûterait pas moins.
+
+En fin de séance, la planification est **désactivée** (`./scripts/batch_schedule.sh disable`). Elle
+reste définie pour le TP8, comme le service.

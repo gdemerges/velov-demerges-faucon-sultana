@@ -23,7 +23,7 @@ Le compte est au plan gratuit (crédit de 100 $), en `eu-north-1`. Chiffres : [d
 |---|---|---|
 | **A. ECS Fargate, 1 tâche 0,5 vCPU / 1 Go, IP publique** | Image inchangée, déjà validée (healthcheck `/ready`, uvicorn) ; aucun démarrage à froid : p95 mesuré de 160 ms depuis le poste, dont ~45 ms de réseau ; coût fixe et prévisible (23,62 $/mois au niveau nominal) ; le TP8 sécurise ce déploiement | Payé même sans trafic (95 % du coût est fixe) ; une seule tâche, donc pas de redondance ; une IP qui change à chaque redémarrage de tâche (pas de DNS sans ALB) |
 | B. Lambda (image conteneur) + URL de fonction | Facturé à la requête : 1,39 $ de calcul par mois au niveau nominal, 0 sans trafic ; mise à l'échelle automatique | Il faut changer l'image (adaptateur Lambda pour une app ASGI) : ce n'est plus celle de la VM ; démarrage à froid à chaque nouvelle instance : image de 125 Mo, import d'onnxruntime, téléchargement du modèle depuis S3, de l'ordre de la seconde (non mesuré), qui sort du SLO à faible trafic, quand les instances refroidissent |
-| C. Batch horaire planifié (EventBridge Scheduler → tâche ECS → prédictions sur S3) | Le moins cher : ~0,66 $/mois ; rien d'exposé sur Internet | Change le contrat : l'API prédit à partir de l'état envoyé par le client, le batch ne prédit qu'à partir du relevé de l'heure pleine, donc avec jusqu'à une heure de retard sur l'état réel ; il faut aussi un moyen de servir les fichiers |
+| C. Batch horaire planifié (EventBridge Scheduler → tâche ECS → prédictions sur S3) | Le moins cher : ~0,23 $/mois mesuré (couts.md, section 5) ; rien d'exposé sur Internet | Change le contrat : l'API prédit à partir de l'état envoyé par le client, le batch ne prédit qu'à partir du relevé de l'heure pleine, donc avec jusqu'à une heure de retard sur l'état réel ; il faut aussi un moyen de servir les fichiers |
 
 ## Décision
 
@@ -63,4 +63,7 @@ crédit.
   supposée), ou un besoin de disponibilité qu'une tâche unique ne tient pas.
 - **Vers le batch** : si le produit n'a besoin que des prédictions par station à l'heure pleine, et plus de
   l'état envoyé par le client.
-- **Vers ARM** : un p95 sur Graviton mesuré sous le SLO, pour 20 % d'économie (15,86 $ au lieu de 19,82 $ par tâche).
+- **Vers ARM** : le seuil est atteint. Passer le service `api` sur la définition ARM64 est recommandé, mais pas
+  encore appliqué : c'est au binôme de décider. Mesuré : p95 de 130 ms contre 160 ms,
+  deux fois moins de temps dans l'API, 19,65 $ au lieu de 23,62 $ par mois au niveau nominal (couts.md, section 5).
+  On resterait en x86 si une dépendance n'existait pas en ARM (aucune aujourd'hui).
