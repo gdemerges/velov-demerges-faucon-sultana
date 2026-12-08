@@ -1,0 +1,46 @@
+{
+  "family": "velov-api-${B}",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "512",
+  "memory": "1024",
+  "runtimePlatform": { "cpuArchitecture": "X86_64", "operatingSystemFamily": "LINUX" },
+  "executionRoleArn": "arn:aws:iam::${ACCOUNT}:role/velov-exec-${B}",
+  "taskRoleArn": "arn:aws:iam::${ACCOUNT}:role/velov-task-${B}",
+  "containerDefinitions": [
+    {
+      "name": "api",
+      "image": "${IMG}",
+      "essential": true,
+      "portMappings": [{ "containerPort": 8000, "protocol": "tcp" }],
+      "environment": [
+        { "name": "MODEL_URI", "value": "s3://velov-models-${B}/models/v${MODEL_VERSION}" },
+        { "name": "AWS_REGION", "value": "${AWS_REGION}" }
+      ],
+      "healthCheck": {
+        "command": [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=2)"
+        ],
+        "interval": 30,
+        "timeout": 5,
+        "retries": 3,
+        "startPeriod": 60
+      },
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/velov/${B}",
+          "awslogs-region": "${AWS_REGION}",
+          "awslogs-stream-prefix": "api"
+        }
+      }
+    }
+  ],
+  "tags": [
+    { "key": "Project", "value": "velov" },
+    { "key": "Owner", "value": "${B}" }
+  ]
+}
