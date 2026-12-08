@@ -95,6 +95,22 @@ soit **95 % du coût au niveau nominal**. Puis l'image ECR (0,01 $), le modèle 
 Coût réel du TP7 : une tâche allumée moins d'une heure (13 h 31 à environ 14 h UTC), soit environ 0,03 $ (Fargate +
 IPv4), plus le stockage.
 
+### Coût par prédiction, API contre batch (tableau de S7 · 33, avec nos chiffres)
+
+Coût pour 1 000 prédictions, selon le nombre de requêtes par mois. API : une tâche x86 toujours allumée (23,50 $
+fixes + 0,05 $ de journaux par million de requêtes). Batch : la tâche horaire mesurée en section 5 (~0,23 $/mois).
+
+| Requêtes par mois | API toujours allumée (~23,5 $/mois) | API sur ARM (~19,5 $/mois) | Batch horaire (~0,23 $/mois) |
+|---|---|---|---|
+| 10 000 | 2,35 $ | 1,95 $ | 0,023 $ |
+| 100 000 | 0,24 $ | 0,20 $ | 0,002 $ |
+| 1 000 000 | 0,024 $ | 0,020 $ | < 0,001 $ |
+
+Le batch revient environ 13 fois moins cher que l'hypothèse du cours (~3 $ pour 1 vCPU / 2 Go et 5 min par heure). La
+durée mesurée est de 40 à 49 s par run sur 0,25 vCPU / 0,5 Go, facturée 1 min, et non 5 minutes. Le coût de l'API est
+au contraire proche de celui du cours (~22 $ en `us-east-1`, 23,5 $ en `eu-north-1`) : à 10 000 requêtes, elle
+paie surtout son attente.
+
 ## 4. Ce qu'on en conclut
 
 Coût pour 1 000 prédictions au niveau nominal : **0,009 $** (23,62 $ / 2 600 milliers). Il est presque entièrement

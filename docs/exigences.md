@@ -29,6 +29,7 @@ qui dit oui ou non.
 | EX-19 | Le service n'est joignable qu'en HTTPS, par le proxy | Port 8000 fermé vu du poste ; `/ready` en 200 avec `--cacert` ; `/metrics` en 404 ; clé privée hors de git (`certs/` ignoré) | S6 |
 | EX-20 | Le SLO d'EX-16 est suivi en continu et une alerte prévient quand il est menacé | Règle d'enregistrement du SLI, alertes vérifiées par `promtool` (`docker/prometheus/alerts.yml`), tableau de bord versionné et provisionné (`docker/grafana/dashboards/velov.json`) | S6 |
 | EX-21 | La dérive et l'erreur réelle sont mesurées sur les prédictions journalisées | Rapport `velov.monitor` commenté (model card, Monitoring) ; MAE face à la persistance, globale et par station ; conduite à tenir dans le runbook (section 10) | S6 |
+| EX-22 | Le déploiement cloud est justifié, chiffré et démonté | Un ADR qui retient un service et en écarte deux par écrit ([ADR-0006](adr/0006-deploiement-cloud.md)) ; [docs/couts.md](couts.md) avec trois niveaux de trafic, chaque poste et ses hypothèses ; la preuve du teardown au 10/12 (`scripts/teardown.sh`, puis aucune ressource `Owner=<B>`) | S7, S8 |
 
 EX-05 et EX-06 sont vérifiées par la CI à chaque push depuis S4 (`test_model_beats_persistence_baseline`, job `secrets`).
 
