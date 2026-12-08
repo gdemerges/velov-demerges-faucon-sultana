@@ -1,0 +1,29 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "LancerLaTacheBatch",
+      "Effect": "Allow",
+      "Action": "ecs:RunTask",
+      "Resource": "arn:aws:ecs:${AWS_REGION}:${ACCOUNT}:task-definition/velov-batch-${B}:*",
+      "Condition": { "ArnLike": { "ecs:cluster": "arn:aws:ecs:${AWS_REGION}:${ACCOUNT}:cluster/velov-${B}" } }
+    },
+    {
+      "Sid": "TaguerLaTache",
+      "Effect": "Allow",
+      "Action": "ecs:TagResource",
+      "Resource": "*",
+      "Condition": { "StringEquals": { "ecs:CreateAction": "RunTask" } }
+    },
+    {
+      "Sid": "PasserLesRolesDeLaTache",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": [
+        "arn:aws:iam::${ACCOUNT}:role/velov-exec-${B}",
+        "arn:aws:iam::${ACCOUNT}:role/velov-batch-${B}"
+      ],
+      "Condition": { "StringLike": { "iam:PassedToService": "ecs-tasks.amazonaws.com" } }
+    }
+  ]
+}

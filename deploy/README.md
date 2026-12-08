@@ -11,6 +11,10 @@ fichier commité (il ne doit contenir ni identifiant de compte ni clé).
 | `ecs/taskdef.json` | définition de tâche Fargate : 0,5 vCPU / 1 Go, deux rôles, `MODEL_URI`, journaux |
 | `ecs/secret-policy.json` | TP8 : rôle d'exécution, lecture des secrets `velov/<B>/*` |
 | `s3/bucket-policy.json` | TP8 : refuse tout accès au bucket hors TLS |
+| `ecs/taskdef-arm64.json` | TP7 Should : même tâche sur Graviton (`ARM64`), image `${IMG_ARM64}` |
+| `ecs/taskdef-batch.json` | TP7 Should : batch horaire `python -m velov.batch`, 0,25 vCPU / 0,5 Go |
+| `ecs/batch-policy.json` | rôle de tâche du batch : lire `models/*`, écrire `predictions/*` |
+| `scheduler/trust.json`, `scheduler/policy.json` | rôle d'EventBridge Scheduler : lancer la tâche batch dans le cluster, passer ses deux rôles |
 
 ## Rendre un gabarit
 

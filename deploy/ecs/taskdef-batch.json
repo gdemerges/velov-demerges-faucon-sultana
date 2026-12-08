@@ -1,0 +1,35 @@
+{
+  "family": "velov-batch-${B}",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "256",
+  "memory": "512",
+  "runtimePlatform": { "cpuArchitecture": "X86_64", "operatingSystemFamily": "LINUX" },
+  "executionRoleArn": "arn:aws:iam::${ACCOUNT}:role/velov-exec-${B}",
+  "taskRoleArn": "arn:aws:iam::${ACCOUNT}:role/velov-batch-${B}",
+  "containerDefinitions": [
+    {
+      "name": "batch",
+      "image": "${IMG}",
+      "essential": true,
+      "command": ["python", "-m", "velov.batch"],
+      "environment": [
+        { "name": "MODEL_URI", "value": "s3://velov-models-${B}/models/v${MODEL_VERSION}" },
+        { "name": "PREDICTIONS_URI", "value": "s3://velov-models-${B}/predictions" },
+        { "name": "AWS_REGION", "value": "${AWS_REGION}" }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/velov/${B}",
+          "awslogs-region": "${AWS_REGION}",
+          "awslogs-stream-prefix": "batch"
+        }
+      }
+    }
+  ],
+  "tags": [
+    { "key": "Project", "value": "velov" },
+    { "key": "Owner", "value": "${B}" }
+  ]
+}

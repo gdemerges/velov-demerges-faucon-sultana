@@ -28,17 +28,30 @@ run() {
 
 echo "== Teardown du binôme $B dans $AWS_REGION (compte $(aws sts get-caller-identity --query Account --output text))"
 
-echo "-- ECS : service, définitions de tâche, cluster"
-if aws ecs describe-services --cluster "$CLUSTER" --services api \
-  --query "services[?status=='ACTIVE'] | [0].serviceName" --output text 2>/dev/null | grep -q api; then
-  run aws ecs update-service --cluster "$CLUSTER" --service api --desired-count 0
-  run aws ecs delete-service --cluster "$CLUSTER" --service api --force
-  ((DRY)) || aws ecs wait services-inactive --cluster "$CLUSTER" --services api
+echo "-- EventBridge Scheduler : batch horaire (Should), avant le cluster qu'il cible"
+if aws scheduler get-schedule --name "velov-batch-$B" >/dev/null 2>&1; then
+  run aws scheduler delete-schedule --name "velov-batch-$B"
 fi
-for td in $(aws ecs list-task-definitions --family-prefix "velov-api-$B" --query 'taskDefinitionArns[]' \
+
+echo "-- ECS : services (api, api-arm64), tâches batch, définitions de tâche, cluster"
+for svc in api api-arm64; do
+  if aws ecs describe-services --cluster "$CLUSTER" --services "$svc" \
+    --query "services[?status=='ACTIVE'] | [0].serviceName" --output text 2>/dev/null | grep -qx "$svc"; then
+    run aws ecs update-service --cluster "$CLUSTER" --service "$svc" --desired-count 0
+    run aws ecs delete-service --cluster "$CLUSTER" --service "$svc" --force
+    ((DRY)) || aws ecs wait services-inactive --cluster "$CLUSTER" --services "$svc"
+  fi
+done
+for task in $(aws ecs list-tasks --cluster "$CLUSTER" --family "velov-batch-$B" --query 'taskArns[]' \
   --output text 2>/dev/null); do
-  run aws ecs deregister-task-definition --task-definition "$td"
-  run aws ecs delete-task-definitions --task-definitions "$td"
+  run aws ecs stop-task --cluster "$CLUSTER" --task "$task"
+done
+for family in "velov-api-$B" "velov-batch-$B"; do
+  for td in $(aws ecs list-task-definitions --family-prefix "$family" --query 'taskDefinitionArns[]' \
+    --output text 2>/dev/null); do
+    run aws ecs deregister-task-definition --task-definition "$td"
+    run aws ecs delete-task-definitions --task-definitions "$td"
+  done
 done
 run aws ecs delete-cluster --cluster "$CLUSTER"
 
@@ -64,8 +77,8 @@ for arn in $(aws secretsmanager list-secrets --filters "Key=name,Values=velov/$B
   run aws secretsmanager delete-secret --secret-id "$arn" --force-delete-without-recovery
 done
 
-echo "-- IAM : rôles d'exécution et de tâche"
-for role in "velov-exec-$B" "velov-task-$B"; do
+echo "-- IAM : rôles d'exécution, de tâche, du batch et du scheduler"
+for role in "velov-exec-$B" "velov-task-$B" "velov-batch-$B" "velov-scheduler-$B"; do
   aws iam get-role --role-name "$role" >/dev/null 2>&1 || continue
   for p in $(aws iam list-attached-role-policies --role-name "$role" \
     --query 'AttachedPolicies[].PolicyArn' --output text); do
@@ -81,11 +94,13 @@ echo "-- CloudWatch Logs"
 run aws logs delete-log-group --log-group-name "/velov/$B"
 
 echo "-- Groupe de sécurité (après l'arrêt des tâches : leur interface réseau le retient)"
-SG=$(aws ec2 describe-security-groups --filters "Name=group-name,Values=velov-api-$B" \
-  --query 'SecurityGroups[0].GroupId' --output text 2>/dev/null)
-if [[ -n "$SG" && "$SG" != "None" ]]; then
-  run aws ec2 delete-security-group --group-id "$SG"
-fi
+for name in "velov-api-$B" "velov-batch-$B"; do
+  SG=$(aws ec2 describe-security-groups --filters "Name=group-name,Values=$name" \
+    --query 'SecurityGroups[0].GroupId' --output text 2>/dev/null)
+  if [[ -n "$SG" && "$SG" != "None" ]]; then
+    run aws ec2 delete-security-group --group-id "$SG"
+  fi
+done
 
 if ((DRY)); then
   echo "== dry-run : rien n'a été supprimé"
