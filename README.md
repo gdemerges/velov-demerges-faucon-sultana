@@ -464,6 +464,56 @@ Corrigés en cours de route :
 - `release.sh` interrogeait le port 8000, qui n'est plus publié ;
 - le test de dérive : sous 1 000 lignes, Evidently renvoie une p-value et non une distance.
 
+## L'API sur AWS (TP7) : ECR, S3, Fargate, coûts
+
+Région `eu-north-1` (compte au plan gratuit : `eu-west-3` est refusée par l'organisation), binôme `b04`. Les
+gabarits sont dans [deploy/](deploy/README.md) : ils ne contiennent ni identifiant de compte ni clé, et sont rendus
+par `scripts/render.py` à partir de `deploy/env.sh`, qui est ignoré par git.
+
+```
+poste ──HTTP :8000 (IP autorisée seule)──> tâche Fargate 0,5 vCPU / 1 Go ──au démarrage──> s3://velov-models-b04/models/v0.2.0
+                                              image ECR velov-api-b04:<commit>     journaux /velov/b04 (7 jours)
+```
+
+| Étape | Résultat |
+|---|---|
+| 1. Image | `velov-api-b04:2c29090` sur ECR (tags non modifiables), `linux/amd64`, boto3 1.44.19 dans l'image |
+| 2. Modèle sur S3 | `models/v0.2.0` : `model.onnx` + `metadata.json` ; en local avec ce `MODEL_URI`, `/ready` répond 200 et `/v1/model` donne 0.2.0 |
+| 3. Service | rôle d'exécution (ECR, journaux) et rôle de tâche (lecture de `models/*` seulement) ; `runningCount` 1, tâche HEALTHY, `/ready` 200, prédiction depuis le poste, démarrage visible dans `/velov/b04` |
+| 4. Mesure et coûts | Locust 10 usagers, 2 min : p95 160 ms (dont ~45 ms de réseau), 8,3 req/s, 0 erreur ; 23,62 $/mois au niveau nominal : [docs/couts.md](docs/couts.md), [ADR-0006](docs/adr/0006-deploiement-cloud.md) |
+
+**Modèle servi.** Le registre MLflow de la VM est vide depuis le TP6 (model card) et la VM était injoignable ce
+jour-là. Le modèle déposé sur S3 est donc le 0.2.0 entraîné pendant le build de l'image (`MODEL_FROM=train`) :
+même code, mêmes données (empreinte `4a861c99`), MAE 1,354 comme dans la model card. Le fichier ONNX, réentraîné,
+n'a cependant pas la même empreinte que celui de la VM (`e488be73` contre `e822e260`), et `registry` est vide dans
+`/v1/model`. Le préfixe porte donc la `model_version` (`v0.2.0`) et non un numéro de registre.
+
+**Relancer pour une séance.** Le service est défini mais à 0 tâche :
+
+```bash
+. deploy/env.sh
+aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 8000 \
+    --cidr $(curl -s https://checkip.amazonaws.com)/32       # IP de la salle, si elle a changé
+aws ecs update-service --cluster velov-$B --service api --desired-count 1
+export IP=$(./scripts/task_ip.sh) && curl -s http://$IP:8000/ready
+```
+
+Sous zsh, lancer ces commandes dans `bash` : zsh ne découpe pas `$TAGS` en plusieurs mots.
+
+Non fait (Should) : l'image ARM64 (les tarifs Graviton sont dans `docs/couts.md`, le p95 n'est pas mesuré), le
+batch horaire, l'audit d'une définition de tâche.
+
+IA déclarée (TP7) : Claude Code (Opus 5.5) a intégré les fichiers fournis (`s7-prep`) et branché `MODEL_URI` dans
+l'API ONNX. Il a aussi créé les ressources AWS par la CLI, lancé la mesure, lu les tarifs dans l'API Price List et
+rédigé `docs/couts.md`, l'ADR-0006 et cette section.
+
+Vérifications :
+- pytest et ruff ;
+- `describe-images` et le manifeste de l'image (`linux/amd64`) ;
+- `/ready`, `/v1/model` et une prédiction, en local puis sur la tâche ;
+- les journaux CloudWatch ;
+- `runningCount` à 0 en fin de séance.
+
 ## Exigences du projet
 
 Le service doit respecter les exigences de [docs/exigences.md](docs/exigences.md), de S1 à S9.
