@@ -370,7 +370,7 @@ mesuré dans l'ADR-0003 (section « Triplet mesuré »).
 
 ### Audit d'un test de charge écrit par une IA
 
-Analyse des six défauts (ligne, effet sur le verdict, correction) et demande réécrite : [exercices/s5_audit/AUDIT.md](exercices/s5_audit/AUDIT.md). Le script n'a pas encore été lancé contre l'API (étapes 1-2 de l'audit) ; attendu : 100 % de 422 comptés comme succès (timestamp sans fuseau), d'où un « SLO respecté » sans aucune prédiction.
+Analyse des six défauts (ligne, effet sur le verdict, correction) et demande réécrite : [exercices/s5_audit/AUDIT.md](exercices/s5_audit/AUDIT.md). Étapes 1-2 lancées au TP7 : le script affiche « SLO respecté » avec 0 % d'erreurs et 1 780 req/s, alors que ses 17 619 prédictions sont **toutes des 422** (timestamp sans fuseau), comptées comme réussites.
 
 ### Ce qu'on ferait ensuite (extensions, protocole de l'étape 2)
 
@@ -443,7 +443,7 @@ Une alerte (code 1) laisse une ligne dans `logs/monitor.log` et dans `journalctl
 vérifié en rejouant la semaine « déménagement ». La même crontab lance `dbt build` toutes les heures
 (`scripts/dbt_build.sh`).
 
-Non fait : l'audit de la supervision écrite par une IA, noté individuellement, à faire en binôme sans assistant.
+Audit de la supervision écrite par une IA (Should) : [docs/audit_tp6.md](docs/audit_tp6.md), fait au TP7 par l'assistant avec l'accord du binôme.
 
 **Extension choisie** : Monitoring ML planifié (★★★), [docs/extension.md](docs/extension.md).
 
@@ -525,6 +525,21 @@ Vérifications :
 - `/ready`, `/v1/model` et une prédiction, en local puis sur la tâche ;
 - les journaux CloudWatch ;
 - `runningCount` à 0 en fin de séance.
+
+## Audits des exercices en mode « IA imposée »
+
+Faits par l'assistant (Claude Code) avec l'accord du binôme. Chaque défaut est vérifié par une mesure ou une
+exécution, pas seulement à la lecture. La comparaison « liste humaine contre liste de l'IA » demandée par les
+énoncés reste à faire en binôme.
+
+| Séance | Fichier audité | Audit | Ce qui le prouve |
+|---|---|---|---|
+| TP2 | Dockerfile écrit par une IA | [docs/audit_tp2.md](docs/audit_tp2.md) | construit sur notre dépôt : échec sur onnxruntime ; sans l'entraînement, 1,76 Go, root, clé et mot de passe lisibles dans `docker history` |
+| TP3 | jointure SQL écrite par une IA | [docs/audit_tp3.md](docs/audit_tp3.md) | exécutée dans le pipeline du cours : la feature seule bat la persistance de 45 % (fuite du futur), météo de h + 2 |
+| S4 | audit d'une CI | non fait | `exercices/s4_audit/` jamais publié par le cours |
+| TP5 | test de charge Locust | [exercices/s5_audit/AUDIT.md](exercices/s5_audit/AUDIT.md) | « SLO respecté » affiché avec 100 % de 422 |
+| TP6 | supervision (métriques, alertes, dérive) | [docs/audit_tp6.md](docs/audit_tp6.md) | buckets par défaut sans 0,2 s, imports Evidently absents en 0.7.23, pas de node_exporter |
+| TP7 | définition de tâche ECS | [docs/audit_tp7.md](docs/audit_tp7.md) | trois refus de `register-task-definition`, curl absent de l'image |
 
 ## Exigences du projet
 
