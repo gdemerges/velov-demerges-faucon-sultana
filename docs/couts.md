@@ -71,8 +71,21 @@ Type=TERM_MATCH,Field=usagetype,Value=EUN1-Fargate-vCPU-Hours:perCPU`, et de mê
 
 ## 3. Estimation
 
-Lien public du Pricing Calculator : **non généré**. Le calcul est fait à la main à partir des mêmes tarifs (section
-2), ligne par ligne ci-dessous, pour pouvoir être refait sans le lien.
+Lien public du Pricing Calculator (estimation du 08/12/2026, `eu-north-1`) :
+<https://calculator.aws/#/estimate?id=ec00d35311cdf6f6850015c7167e8f888858d2a3>
+
+Il porte les deux postes fixes du service toujours allumé :
+
+| Poste dans le Calculator | Configuration saisie | $/mois |
+|---|---|---|
+| AWS Fargate | Linux, x86, 0,5 vCPU, 1 Go, 20 Go éphémères (gratuits), 1 tâche par jour × 24 h (= 730 h) | 19,82 |
+| Amazon VPC, Public IPv4 Address | 1 adresse en cours d'utilisation | 3,65 |
+| **Total du Calculator** | | **23,47** |
+
+Le total est identique à notre calcul à la main (19,82 $ + 3,65 $). Les postes variables (ECR, journaux, sortie
+réseau, ALB au niveau pic) ne sont pas dans le Calculator : quelques centimes aux niveaux faible et nominal. Ils sont
+ajoutés ligne par ligne ci-dessous, avec les tarifs de la section 2. Le total est repris ici, parce que le lien peut
+expirer.
 
 | Niveau de trafic | Requêtes / mois | Configuration | Coût mensuel |
 |---|---|---|---|
