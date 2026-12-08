@@ -12,3 +12,5 @@ numpy==2.4.6
 psycopg[binary]==3.2.10
 # Métriques Prometheus sur /metrics (S6) : débit, erreurs, histogramme de latence par route.
 prometheus-fastapi-instrumentator==8.1.0
+# Lecture du modèle sur S3 avec MODEL_URI (S7). Dans Fargate, identifiants du rôle de tâche.
+boto3==1.44.19

@@ -13,6 +13,11 @@ Endpoints attendus (niveaux du TP1 : Must, Should, Stretch) :
 Chaque réponse porte l'en-tête X-Process-Time-Ms : le temps passé DANS l'API (S1, mesuré au TP5).
 /metrics n'est lu que par Prometheus, dans le réseau du compose : le proxy le renvoie en 404 (EX-19).
 
+Configuration :
+    MODEL_DIR  dossier contenant le modèle et metadata.json (défaut : models)
+    MODEL_URI  optionnel, s3://<bucket>/models/v<N> : le dossier est téléchargé depuis S3 au
+               démarrage et prend le pas sur MODEL_DIR (S7, voir model_source.py)
+
 Lancement :
     uvicorn velov.api.main:app --reload
 """
@@ -34,6 +39,7 @@ from prometheus_client import Gauge
 from prometheus_fastapi_instrumentator import Instrumentator
 
 from velov import db
+from velov.api.model_source import resolve_model_dir
 from velov.api.schemas import (
     BatchPredictionRequest,
     BatchPredictionResponse,
@@ -71,14 +77,15 @@ def load_model(model_dir: Path) -> tuple[object, dict]:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Fourni : exécuté une fois au démarrage (avant yield) et à l'arrêt (après yield)."""
-    model_dir = Path(os.getenv("MODEL_DIR", "models"))
+    source = os.getenv("MODEL_URI") or os.getenv("MODEL_DIR", "models")
     try:
+        model_dir = resolve_model_dir(os.getenv("MODEL_URI"), os.getenv("MODEL_DIR", "models"))
         STATE["model"], STATE["metadata"] = load_model(model_dir)
-        logger.info("Modèle %s chargé", STATE["metadata"]["model_version"])
+        logger.info("Modèle %s chargé depuis %s", STATE["metadata"]["model_version"], source)
         MODEL_INFO.clear()
         MODEL_INFO.labels(model_version=STATE["metadata"]["model_version"]).set(1)
     except Exception:
-        logger.exception("Échec du chargement du modèle depuis %s", model_dir)
+        logger.exception("Échec du chargement du modèle depuis %s", source)
     url = db.database_url()
     if url:
         try:
