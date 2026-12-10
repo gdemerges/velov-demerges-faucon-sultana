@@ -19,6 +19,9 @@ Chaque réponse porte l'en-tête X-Process-Time-Ms : le temps passé DANS l'API 
 Configuration :
     API_KEY    obligatoire, 16 caractères au moins : sans elle l'API refuse de démarrer (TP8)
     RATE_LIMIT_PER_MINUTE  appels par minute et par clé (défaut 1200, 0 = sans limite)
+    API_KEY_PREVIOUS       optionnelle : l'ancienne clé, encore acceptée pendant une rotation (security.py)
+    EXPECTED_MODEL_SHA256  optionnelle : empreinte attendue d'après le registre (tag model_sha256) ; si le modèle
+                           chargé en diffère, l'API refuse de démarrer (TP8, Stretch)
     MODEL_DIR  dossier contenant le modèle et metadata.json (défaut : models)
     MODEL_URI  optionnel, s3://<bucket>/models/v<N> : le dossier est téléchargé depuis S3 au
                démarrage et prend le pas sur MODEL_DIR (S7, voir model_source.py)
@@ -82,6 +85,26 @@ def load_model(model_dir: Path) -> tuple[object, dict]:
     return onnx_session(model_path, int(os.getenv("ORT_INTRA_OP_THREADS", "1"))), metadata
 
 
+def check_expected_fingerprint(metadata: dict | None) -> None:
+    """Refuse de démarrer si le modèle n'est pas celui que le registre désigne (TP8, Stretch).
+
+    load_model vérifie déjà le fichier contre son metadata.json ; mais qui peut écrire le modèle sur S3 ou dans
+    l'image peut aussi réécrire metadata.json. EXPECTED_MODEL_SHA256 vient d'ailleurs : le tag model_sha256 de la
+    version du registre, passé par release.sh (VM) ou par la définition de tâche (Fargate).
+    Un modèle absent garde son comportement : l'API démarre, /ready en 503 (EX-02).
+    """
+    expected = os.getenv("EXPECTED_MODEL_SHA256", "").strip().lower()
+    if not expected or metadata is None:
+        return
+    served = metadata["artifact"]["sha256"]
+    if served != expected:
+        raise RuntimeError(
+            f"Empreinte du modèle {served[:12]} différente de celle du registre {expected[:12]} : "
+            "modèle remplacé ou mauvaise version déployée, l'API refuse de démarrer"
+        )
+    logger.info("Empreinte du modèle conforme au registre (%s)", served[:12])
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Fourni : exécuté une fois au démarrage (avant yield) et à l'arrêt (après yield)."""
@@ -96,6 +119,7 @@ async def lifespan(app: FastAPI):
         MODEL_INFO.labels(model_version=STATE["metadata"]["model_version"]).set(1)
     except Exception:
         logger.exception("Échec du chargement du modèle depuis %s", source)
+    check_expected_fingerprint(STATE["metadata"])
     url = db.database_url()
     if url:
         try:

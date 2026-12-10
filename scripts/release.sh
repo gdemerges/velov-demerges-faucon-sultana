@@ -25,6 +25,11 @@ OUT="$(mktemp -d)"
 trap 'rm -rf "$OUT"' EXIT
 "$PY" -m velov.export --alias "$ALIAS" --out "$OUT"
 VERSION="$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["registry"]["version"])' "$OUT/metadata.json")"
+# Empreinte enregistrée dans le registre (tag model_sha256, TP8) : l'API refuse de démarrer si le modèle de
+# l'image en diffère. Vide pour une version enregistrée avant le TP8 : contrôle désactivé, avec un avertissement.
+EXPECTED_MODEL_SHA256="$("$PY" -c 'import json, sys; print(json.load(open(sys.argv[1]))["registry"].get("model_sha256") or "")' "$OUT/metadata.json")"
+export EXPECTED_MODEL_SHA256
+[[ -n "$EXPECTED_MODEL_SHA256" ]] || echo "Avertissement : version $VERSION sans tag model_sha256, empreinte non vérifiée au démarrage" >&2
 COMMIT="$(git rev-parse --short HEAD)"
 IMAGE="velov-api:m${VERSION}-${COMMIT}"
 

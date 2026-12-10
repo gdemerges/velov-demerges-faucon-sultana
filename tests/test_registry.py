@@ -75,6 +75,14 @@ def test_promote_apply_export_and_rollback(registry, tmp_path):
     assert served["registry"]["version"] == "1" == registry_block["version"]
     assert not (tmp_path / "served" / "model.joblib").exists()
 
+    # TP8 : l'empreinte du modèle est un tag de la version ; un tag qui ne correspond plus bloque l'export.
+    assert registry_block["model_sha256"] == served["artifact"]["sha256"]
+    assert client.get_model_version(MODEL_NAME, "1").tags["model_sha256"] == served["artifact"]["sha256"]
+    client.set_model_version_tag(MODEL_NAME, "1", "model_sha256", "0" * 64)
+    with pytest.raises(RuntimeError, match="empreinte enregistrée"):
+        export(CHAMPION, tmp_path / "altered")
+    client.set_model_version_tag(MODEL_NAME, "1", "model_sha256", served["artifact"]["sha256"])
+
     # Retour arrière : on force une promotion de v2, puis on revient à v1.
     client.set_registered_model_alias(MODEL_NAME, PREVIOUS_CHAMPION, "1")
     client.set_registered_model_alias(MODEL_NAME, CHAMPION, "2")
