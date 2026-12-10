@@ -96,3 +96,18 @@ tests:
             exp_annotations:
               summary: "dbt build en échec : gold garde sa dernière version valide"
               runbook: "docs/runbook.md, section 7 : logs/dbt_build.last.txt, puis « dbt build échoue »"
+
+  # Plus de relevé depuis 4 h : CollecteArretee ; à 1 h (un relevé sauté au plus), rien.
+  - interval: 1m
+    input_series:
+      - series: 'velov_bronze_age_seconds{job="velov_dbt"}'
+        values: "3600x5 14400x5"
+    alert_rule_test:
+      - {eval_time: 2m, alertname: CollecteArretee, exp_alerts: []}
+      - eval_time: 8m
+        alertname: CollecteArretee
+        exp_alerts:
+          - exp_labels: {severity: data, job: velov_dbt}
+            exp_annotations:
+              summary: "Dernier relevé bronze vieux de 4h 0m 0s : la collecte est arrêtée"
+              runbook: "docs/runbook.md, section 7 : La collecte s'est arrêtée"
