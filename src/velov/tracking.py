@@ -114,6 +114,14 @@ def log_training(
         version = str(model_info.registered_model_version)
         client = MlflowClient()
         client.set_registered_model_alias(MODEL_NAME, CHALLENGER, version)
-        for key, value in {**metrics, "git_commit": git_state()["git_commit"], "data_sha256": data["sha256"]}.items():
+        tags = {
+            **metrics,
+            "git_commit": git_state()["git_commit"],
+            "data_sha256": data["sha256"],
+            # Empreinte du modèle servi, posée sur la VERSION (TP8, Stretch) : la référence contre laquelle
+            # velov.export et l'API vérifient le fichier, indépendante du metadata.json rangé à côté de lui.
+            "model_sha256": metadata["artifact"]["sha256"],
+        }
+        for key, value in tags.items():
             client.set_model_version_tag(MODEL_NAME, version, key, str(value))
     return run.info.run_id, version

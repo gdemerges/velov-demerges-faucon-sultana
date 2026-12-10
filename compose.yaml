@@ -30,6 +30,10 @@ services:
       # TP8 : clé exigée sur /v1/predict ; sans elle l'API refuse de démarrer. Valeur dans .env, jamais dans git.
       API_KEY: ${API_KEY:?API_KEY absente de .env (openssl rand -hex 32)}
       RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-1200}
+      # Rotation sans coupure : l'ancienne clé, acceptée le temps que les clients changent (runbook, section 11).
+      API_KEY_PREVIOUS: ${API_KEY_PREVIOUS:-}
+      # Empreinte attendue d'après le registre, fixée par release.sh ; vide = pas de contrôle (TP8, Stretch).
+      EXPECTED_MODEL_SHA256: ${EXPECTED_MODEL_SHA256:-}
     ports:
       - "${API_PORT:-8000}:8000"
     # Redémarre après un plantage ou un reboot de la VM (EX-09) ; un docker compose stop reste respecté.

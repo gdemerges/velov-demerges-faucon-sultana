@@ -1,0 +1,2 @@
+# Vulnérabilités acceptées par le scan Trivy de la CI (job image). Une ligne = un identifiant, précédé de sa raison
+# et de sa date de revue. Rien n'est accepté à ce jour (ADR-0007, section Conséquences).

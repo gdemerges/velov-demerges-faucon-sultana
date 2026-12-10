@@ -83,6 +83,47 @@ def test_openapi_declares_the_header_on_business_routes_only(client):
     assert "x-api-key" not in headers_of("/ready", "get")
 
 
+# --- Rotation sans coupure : l'ancienne clé acceptée le temps de la transition ---
+
+NEW_KEY = "nouvelle-cle-de-la-rotation"
+
+
+def test_rotation_accepts_both_keys_then_only_the_new_one(client, valid_payload, monkeypatch, api_key):
+    from velov.api.security import PREVIOUS_KEY_USED
+
+    monkeypatch.setenv("API_KEY", NEW_KEY)
+    monkeypatch.setenv("API_KEY_PREVIOUS", api_key)
+    before = PREVIOUS_KEY_USED._value.get()
+    assert client.post("/v1/predict", json=valid_payload).status_code == 200  # ancienne clé, encore acceptée
+    assert client.post("/v1/predict", json=valid_payload, headers={"X-API-Key": NEW_KEY}).status_code == 200
+    assert PREVIOUS_KEY_USED._value.get() == before + 1  # seul l'appel avec l'ancienne clé est compté
+    assert "velov_api_key_previous_total" in client.get("/metrics").text
+
+    monkeypatch.delenv("API_KEY_PREVIOUS")  # fin de la transition
+    assert client.post("/v1/predict", json=valid_payload).status_code == 401
+    assert client.post("/v1/predict", json=valid_payload, headers={"X-API-Key": NEW_KEY}).status_code == 200
+
+
+def test_rotation_still_refuses_unknown_keys(client, valid_payload, monkeypatch, api_key):
+    monkeypatch.setenv("API_KEY", NEW_KEY)
+    monkeypatch.setenv("API_KEY_PREVIOUS", api_key)
+    r = client.post("/v1/predict", json=valid_payload, headers={"X-API-Key": "ni-lune-ni-lautre-cle"})
+    assert r.status_code == 401
+    del client.headers["X-API-Key"]
+    assert client.post("/v1/predict", json=valid_payload).status_code == 401
+
+
+@pytest.mark.parametrize("previous", ["court", "cle-de-test-pour-pytest"])
+def test_api_refuses_to_start_with_a_bad_previous_key(model_dir, monkeypatch, previous):
+    """Trop courte, ou identique à la courante (cle-de-test-pour-pytest = API_KEY des tests) : erreur de rotation."""
+    monkeypatch.setenv("MODEL_DIR", str(model_dir))
+    monkeypatch.setenv("API_KEY_PREVIOUS", previous)
+    from velov.api.main import app
+
+    with pytest.raises(RuntimeError, match="API_KEY_PREVIOUS"), TestClient(app):
+        pass
+
+
 # --- Sans clé configurée, l'API refuse de démarrer ---
 
 

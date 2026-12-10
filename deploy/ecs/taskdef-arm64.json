@@ -15,7 +15,8 @@
       "portMappings": [{ "containerPort": 8000, "protocol": "tcp" }],
       "environment": [
         { "name": "MODEL_URI", "value": "s3://velov-models-${B}/models/v${MODEL_VERSION}" },
-        { "name": "AWS_REGION", "value": "${AWS_REGION}" }
+        { "name": "AWS_REGION", "value": "${AWS_REGION}" },
+        { "name": "EXPECTED_MODEL_SHA256", "value": "${MODEL_SHA256}" }
       ],
       "secrets": [{ "name": "API_KEY", "valueFrom": "${SECRET_ARN}" }],
       "healthCheck": {

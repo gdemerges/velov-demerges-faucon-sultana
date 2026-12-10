@@ -130,6 +130,8 @@ jobs:
     env:
       # Clé jetable du runner, générée à chaque job : ni dans le dépôt, ni dans l'image (TP8, EX-23).
       API_KEY_FILE: /tmp/api_key
+      # Image Trivy épinglée par digest, pas par tag : trivy-action a eu ses tags déplacés (mars 2026).
+      TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -146,6 +148,17 @@ jobs:
           if docker inspect --format '{{json .Config.Env}}' "velov-api:ci-${GITHUB_SHA::7}" | grep -iE "API_KEY"; then
             echo "API_KEY figée dans l'image" >&2; exit 1
           fi
+      - name: Trivy, vulnérabilités critiques corrigeables de l'image (TP8, Stretch)
+        # CRITICAL avec un correctif publié : le job échoue, on met à jour la base ou le paquet.
+        # Une vulnérabilité acceptée va dans .trivyignore, avec sa raison et un renvoi à l'ADR-0007.
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD/.trivyignore:/.trivyignore:ro" \
+            "$TRIVY_IMAGE" image --scanners vuln --severity CRITICAL --ignore-unfixed --ignorefile /.trivyignore \
+            --exit-code 1 --no-progress "velov-api:ci-${GITHUB_SHA::7}"
+      - name: Trivy, inventaire HIGH et CRITICAL (informatif, ne bloque pas)
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" image --scanners vuln \
+            --severity HIGH,CRITICAL --no-progress --format table "velov-api:ci-${GITHUB_SHA::7}" | tail -40
       - name: Sans API_KEY, l'image refuse de démarrer (TP8)
         run: |
           # uvicorn sort avec le code 3 quand le lifespan échoue au démarrage ; 124 = toujours en vie après 60 s.

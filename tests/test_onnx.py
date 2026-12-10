@@ -61,3 +61,62 @@ def test_export_exact_when_value_falls_on_threshold(tmp_path):
     X_check = frame[FEATURES].head(20).assign(temperature=26.8)
     assert pipeline.predict(X_check).min() > 5  # scikit-learn : 26,8 > seuil, branche "chaude"
     assert export_onnx(pipeline, tmp_path / "m.onnx", X_check) <= ONNX_MAX_ABS_DIFF
+
+
+# --- TP8, Stretch : empreinte comparée au registre (EXPECTED_MODEL_SHA256) ---
+
+
+def _swap_model_and_metadata(model_dir, target):
+    """Modèle remplacé ET metadata.json réécrit en cohérence : le contrôle de load_model ne voit rien."""
+    import onnx
+
+    from velov.artifact import METADATA_FILENAME, sha256_of
+
+    shutil.copytree(model_dir, target)
+    graph = onnx.load(target / ONNX_FILENAME)  # un ONNX valide mais différent : il se charge, autre empreinte
+    graph.doc_string = "modèle remplacé par un attaquant"
+    onnx.save(graph, target / ONNX_FILENAME)
+    meta_path = target / METADATA_FILENAME
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    original = meta["artifact"]["sha256"]
+    meta["artifact"]["sha256"] = sha256_of(target / ONNX_FILENAME)
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+    return original
+
+
+def test_model_swapped_with_its_metadata_is_refused_against_registry(model_dir, tmp_path, monkeypatch):
+    import pytest
+
+    from velov.api.main import app
+
+    original = _swap_model_and_metadata(model_dir, tmp_path / "models")
+    monkeypatch.setenv("MODEL_DIR", str(tmp_path / "models"))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    # Sans référence extérieure, l'altération passe : c'est la limite que le Stretch corrige.
+    with TestClient(app) as c:
+        assert c.get("/ready").status_code == 200
+    monkeypatch.setenv("EXPECTED_MODEL_SHA256", original)
+    with pytest.raises(RuntimeError, match="registre"), TestClient(app):
+        pass
+
+
+def test_model_matching_registry_fingerprint_starts(model_dir, monkeypatch):
+    from velov.api.main import app
+
+    sha = json.loads((model_dir / "metadata.json").read_text(encoding="utf-8"))["artifact"]["sha256"]
+    monkeypatch.setenv("MODEL_DIR", str(model_dir))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("EXPECTED_MODEL_SHA256", f" {sha.upper()} ")  # copié-collé : espaces, majuscules
+    with TestClient(app) as c:
+        assert c.get("/ready").status_code == 200
+
+
+def test_missing_model_with_expected_fingerprint_keeps_503(tmp_path, monkeypatch):
+    """Sans modèle, rien à comparer : l'API démarre et /ready reste en 503 (EX-02), comme avant."""
+    from velov.api.main import app
+
+    monkeypatch.setenv("MODEL_DIR", str(tmp_path))
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("EXPECTED_MODEL_SHA256", "0" * 64)
+    with TestClient(app) as c:
+        assert c.get("/ready").status_code == 503

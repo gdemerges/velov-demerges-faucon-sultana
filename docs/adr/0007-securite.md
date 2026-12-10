@@ -80,10 +80,15 @@ pour un seul secret.
   - **sur Fargate, l'API est en HTTP** : la clé passe en clair entre le poste et la tâche. C'est acceptable pour
     une tâche de TP filtrée sur l'IP de la salle et démontée le jour même. En production, un ALB avec certificat
     ACM terminerait TLS (déjà chiffré au niveau pic dans [couts.md](../couts.md)) ;
-  - le compteur de débit est celui d'un process : avec N tâches ou N workers, la limite effective est N fois plus
-    haute.
-- **Clé unique** : une fuite oblige à changer la clé de tous les clients en même temps, pendant que le service est
-  interrompu pour eux. La rotation sans coupure (deux clés acceptées pendant la transition) n'est pas faite.
+  - le compteur de débit de l'API est celui d'un process : avec N tâches ou N workers, la limite effective est N
+    fois plus haute. Sur la VM, Nginx tient un compteur **partagé** par clé (`limit_req`, 20 req/s, burst 40) :
+    c'est lui qui fait foi derrière le proxy. Sur Fargate sans ALB, seul le compteur de l'API existe.
+- **Clé unique, rotation en deux temps** :
+  - rotation **planifiée** : `API_KEY` prend la nouvelle valeur et `API_KEY_PREVIOUS` garde l'ancienne, toutes deux
+    acceptées. Le compteur `velov_api_key_previous_total` dit quand plus personne n'utilise l'ancienne ; on retire
+    alors `API_KEY_PREVIOUS`. Aucun client n'est coupé ;
+  - rotation **après une fuite** : on ne pose pas `API_KEY_PREVIOUS`. L'ancienne clé est refusée tout de suite,
+    et tous les clients sont coupés jusqu'à ce qu'ils aient la nouvelle : c'est voulu.
 
 ## Ce qui ferait changer d'avis
 

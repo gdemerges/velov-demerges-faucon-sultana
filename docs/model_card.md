@@ -80,8 +80,15 @@ Mesurée par `velov.promote` sur la fenêtre la plus récente (2026-10-04 21:00 
     (ADR-0007, « Ce qui ferait changer d'avis »).
 - **Altération du modèle** : l'API refuse un `model.onnx` dont l'empreinte SHA-256 diffère de `metadata.json`
   (`/ready` en 503). Sur S3, le bucket est versionné, et le rôle de tâche ne peut que lire `models/*` (simulateur IAM,
-  TP8). Limite : l'empreinte est comparée au `metadata.json` déposé à côté du modèle, pas au registre MLflow. Qui peut
-  écrire les deux fichiers peut donc remplacer le modèle.
+  TP8). Depuis le TP8, l'empreinte est aussi un tag `model_sha256` de la version du registre :
+  - `velov.export` refuse un paquet qui ne correspond plus à ce tag ;
+  - l'API refuse de **démarrer** si le modèle chargé diffère d'`EXPECTED_MODEL_SHA256`. Cette variable est fixée par
+    `release.sh` sur la VM, et par la définition de tâche (`MODEL_SHA256`) sur Fargate.
+
+  Un modèle remplacé avec son `metadata.json` est donc refusé. Limites :
+  - les versions enregistrées avant le TP8 n'ont pas ce tag, et le contrôle est alors désactivé (avertissement de
+    `release.sh`) ;
+  - qui peut écrire à la fois le registre et le dépôt de déploiement reste hors de portée de ce contrôle.
 
 ## 7. Exploitation
 - Latence cible : < 50 ms par prédiction (S5)

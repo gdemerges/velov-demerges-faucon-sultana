@@ -584,6 +584,7 @@ done                                                       # 401, 401, 200
 
 ```bash
 . deploy/env.sh
+# deploy/env.sh doit aussi définir MODEL_SHA256 (voir env.sh.example) : la tâche vérifie le modèle de S3 au démarrage
 ./scripts/securiser_aws.sh cle       # secret, politique du rôle d'exécution, révision, 401 / 401 / 200 sur la tâche
 ./scripts/securiser_aws.sh bucket    # simulateur, blocage public, versioning, politique TLS, s3 ls en HTTP refusé
 # montrer à l'enseignant AVANT le teardown
@@ -594,12 +595,16 @@ done                                                       # 401, 401, 200
 
 | Niveau | Quoi | Résultat |
 |---|---|---|
-| Should | Rotation de la clé, chronométrée | procédure et mesure dans le [runbook, section 11](docs/runbook.md) ; durée réelle à mesurer en séance |
+| Should | Rotation de la clé, chronométrée | sans coupure : `API_KEY_PREVIOUS` acceptée le temps de la transition, usage compté par `velov_api_key_previous_total` (testé) ; procédure et mesure dans le [runbook, section 11](docs/runbook.md) ; durée réelle à mesurer en séance |
 | Should | pip-audit en CI | job `dependances` : `pip-audit` sur `requirements.txt` (les dépendances de l'image) |
 | Should | Audit d'une sécurisation écrite par une IA | non fait : pas de fichier fourni (`exercices/s8_audit/`) |
-| Stretch | Limite de débit par clé | 1 200 req/min par clé (capacité d'une tâche sous le SLO), 429 + `Retry-After` au-delà ; testé (`tests/test_security.py`) ; `RATE_LIMIT_PER_MINUTE=0` pour un test de charge |
-| Stretch | Trivy | non fait |
-| Stretch | Empreinte du modèle au démarrage | déjà en place depuis S1 contre `metadata.json` (`/ready` en 503 si elle diffère) ; la comparaison au registre MLflow n'est pas faite (model card, section 6) |
+| Stretch | Limite de débit par clé | API : 1 200 req/min par clé (capacité d'une tâche sous le SLO), 429 + `Retry-After` au-delà, testé (`tests/test_security.py`) ; `RATE_LIMIT_PER_MINUTE=0` pour un test de charge. Proxy Nginx : compteur partagé entre workers, 20 req/s et burst 40 par clé (`limit_req`), par adresse pour les requêtes sans clé |
+| Stretch | Trivy | job `image` : Trivy 0.77.0 (image épinglée par digest) ; échoue sur une vulnérabilité CRITICAL corrigeable, inventaire HIGH/CRITICAL affiché ; exceptions dans `.trivyignore`, avec leur raison |
+| Stretch | Empreinte du modèle au démarrage | tag `model_sha256` sur chaque version du registre ; `velov.export` refuse un paquet qui ne lui correspond plus ; l'API refuse de démarrer si le modèle diffère d'`EXPECTED_MODEL_SHA256` (`release.sh`, `MODEL_SHA256` dans la définition de tâche) ; testé avec un modèle remplacé **avec** son `metadata.json` (`tests/test_onnx.py`, `tests/test_registry.py`) |
+
+Passe d'amélioration après le TP8 (IA déclarée, Claude Code) : rotation sans coupure, limite de débit Nginx, Trivy
+et empreinte comparée au registre. Vérifiés ici par `pytest` et `ruff`. La configuration Nginx et le scan Trivy
+n'ont pas pu être lancés sur ce poste (Docker arrêté) : ils sont vérifiés par la CI (`nginx -t`, job `image`).
 
 Clients adaptés : `loadtest/locustfile.py` et `velov.replay` envoient `X-API-Key` (lue dans `API_KEY`, jamais en
 argument de commande).
