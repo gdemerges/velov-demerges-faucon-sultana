@@ -63,11 +63,18 @@ produisent, ni avec quel délai ils détectent une dégradation.
 
 ## Qui fait quoi
 
-Répartition à confirmer en binôme avant l'entretien :
+Répartition arrêtée le 10/12 :
 
-- A : backtest et calibration (étapes 1 et 2), ADR-0005 ;
-- B : scénarios conçus dans `velov.replay` et leurs tests (étape 3), crontab et trace sur la VM ;
-- ensemble : lecture des résultats, section Monitoring de la model card, conduite à tenir dans le runbook.
+- Demergès : backtest et calibration (étapes 1 et 2), ADR-0005 ; crontab quotidienne du monitor, rapport daté et
+  alerte Discord sur la VM ;
+- Faucon : scénarios conçus capteur bloqué et chantier dans `velov.replay` et `velov.backtest`, et leurs tests
+  (étape 3) ;
+- Sultana : résultats des scénarios dans la model card (section Monitoring) et diagnostic capteur / chantier dans
+  le runbook (section 10) ; à venir : rejeu d'un scénario conçu sur la VM et mesure du délai réel en S8 ;
+- ensemble : lecture des résultats avant l'entretien.
+
+L'étape 3 et la mise à jour de la model card et du runbook ont été écrites avec l'assistant (Claude Code) ;
+chaque chiffre repris dans la doc a été vérifié contre `docs/backtest/scenario_delays.csv`.
 
 ## Si ça ne marche pas
 
