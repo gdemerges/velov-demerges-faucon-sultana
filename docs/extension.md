@@ -41,8 +41,12 @@ produisent, ni avec quel délai ils détectent une dégradation.
   `velov/monitor.py`, [ADR-0005](adr/0005-seuils-monitoring.md) ; crontab quotidienne, trace et alerte Discord.
   Résultat : fenêtre de 3 jours, 2 % de fausses alertes au lieu de 16 %, déménagement détecté en 54 h médianes ;
   **pas sous 48 h** avec un passage par jour.
-- Reste : scénarios conçus (capteur bloqué, chantier) dans `velov.replay` et `velov.backtest.SCENARIOS`, avec
-  leurs tests ; mesure du délai réel en S8.
+- Fait (10/12) : scénario conçu capteur bloqué (`--scenario capteur`) dans `velov.replay` et
+  `velov.backtest.SCENARIOS`, avec son test. Seuils calibrés 3 j : 58 % détectés en 48 h, 78 % en 7 jours (dont
+  3 alertes tardives qui relèvent du bruit, voir ADR-0005),
+  délai médian 30 h ([résultats](backtest/resultats.md)).
+- Reste : scénario chantier ; rejouer le capteur bloqué sur la VM pour vérifier l'alerte ; mesure du délai
+  réel en S8.
 
 ## Où ça tourne
 
