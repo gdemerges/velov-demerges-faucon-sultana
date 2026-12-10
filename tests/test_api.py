@@ -119,6 +119,20 @@ def test_predict_batch_rejects_empty_and_oversized(client, valid_payload):
     assert client.post("/v1/predict/batch", json={"items": [valid_payload] * 1001}).status_code == 422
 
 
+def test_predict_batch_with_one_hostile_item_is_rejected_whole(client, valid_payload):
+    """Un seul élément non fini fait refuser tout le lot en 422, qui désigne l'élément fautif."""
+    hostile = _raw_payload(valid_payload, "NaN")
+    body = '{"items": [' + json.dumps(valid_payload) + ", " + hostile + "]}"
+    r = client.post("/v1/predict/batch", content=body, headers={"content-type": "application/json"})
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["loc"] == ["body", "items", 1, "temperature"]
+
+
+def test_predict_rejects_malformed_json_with_422(client):
+    r = client.post("/v1/predict", content="{not json", headers={"content-type": "application/json"})
+    assert r.status_code == 422
+
+
 # --- EX-20 : l'API expose ce que Prometheus lit (S6) ---
 
 
