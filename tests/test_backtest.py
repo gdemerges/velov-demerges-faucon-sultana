@@ -69,3 +69,15 @@ def test_stuck_sensor_freezes_three_stations_for_one_day():
     # Ailleurs (autres stations, avant et après la panne), rien ne change.
     assert (stuck.loc[~(frozen & during)] == raw.loc[~(frozen & during)]).all().all()
     assert apply_scenario(raw, "capteur")["bikes_available"].ne(raw["bikes_available"]).any()  # défaut : 3e jour
+
+
+def test_works_halve_capacity_of_one_neighbourhood():
+    raw = simulate(days=6, n_stations=10)
+    raw["timestamp"] = pd.to_datetime(raw["timestamp"], utc=True)
+    start = raw["timestamp"].min() + pd.Timedelta(days=2)
+    works = apply_scenario(raw, "chantier", start=start)
+    hit = raw["station_id"].isin([4, 5, 6, 7, 8]) & (raw["timestamp"] >= start)
+    assert (works.loc[hit, "capacity"] == raw.loc[hit, "capacity"] // 2).all()
+    assert (works.loc[hit, "bikes_available"] <= works.loc[hit, "capacity"]).all()
+    assert (works.loc[hit, "bikes_available"] < raw.loc[hit, "bikes_available"]).any()  # des vélos ne tiennent plus
+    assert (works.loc[~hit] == raw.loc[~hit]).all().all()  # autres stations et avant le chantier : inchangés

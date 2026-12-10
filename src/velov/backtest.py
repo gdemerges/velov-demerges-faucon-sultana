@@ -49,7 +49,7 @@ RETRAIN_EVERY = pd.Timedelta(days=7)
 BLOCK_HOURS = 6
 TARGET_HALF_WIDTH = 0.1
 QUANTILE = 0.99
-SCENARIOS = ("froid", "demenagement", "capteur")  # le scénario conçu « chantier » s'ajoutera ici
+SCENARIOS = ("froid", "demenagement", "capteur", "chantier")
 
 
 @dataclass(frozen=True)
