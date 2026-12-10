@@ -8,7 +8,7 @@ qui dit oui ou non.
 
 | ID | Exigence | Comment on la vérifie | Vérifiable dès |
 |---|---|---|---|
-| EX-01 | Une entrée invalide renvoie une erreur 4xx, jamais un 500 | Tests de contrat : bornes, champ inconnu, champ manquant, timestamp sans fuseau → 422 | S1 |
+| EX-01 | Une entrée invalide renvoie une erreur 4xx, jamais un 500 | Tests de contrat : bornes, champ inconnu, champ manquant, timestamp sans fuseau → 422 ; entrées hostiles (`NaN`, `Infinity`, JSON mal formé, un élément fautif dans un lot) → 422 qui ne recopie pas la valeur reçue (`tests/test_api.py`) | S1 |
 | EX-02 | `/ready` reflète la capacité réelle à prédire | `/ready` répond 503 si le modèle est absent ou son empreinte invalide ; le HEALTHCHECK de l'image interroge `/ready` | S1, S2 |
 | EX-03 | Chaque prédiction indique la version du modèle qui l'a produite | Champ `model_version` dans chaque réponse | S1 |
 | EX-04 | Le service démarre depuis un clone propre en suivant la procédure documentée | Un autre binôme suit le README sans aide : en Python (S1), avec `docker compose up` (S2) | S1, S2 |
