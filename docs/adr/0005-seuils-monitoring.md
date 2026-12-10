@@ -49,7 +49,10 @@ Pourquoi ces nombres :
 - Capteur bloqué (3 stations figées 24 h, ajouté le 10/12) : C le voit dans 58 % des cas en 48 h et 78 % en
   7 jours, délai médian 30 h, presque toujours par le seuil par station (41 détections sur 43). Les alertes à
   D + 102 h et au-delà (3 cas) arrivent quand la panne est déjà sortie de la fenêtre de 3 jours : ce ne sont pas
-  des détections de la panne, à compter comme du bruit. La cause des 12 débuts manqués n'est pas analysée. Le
-  scénario chantier reste à ajouter.
+  des détections de la panne, à compter comme du bruit. La cause des 12 débuts manqués n'est pas analysée.
+- Chantier (capacité divisée par deux sur 5 stations voisines par l'identifiant, jusqu'à la fin, ajouté le
+  10/12) : C le voit toujours en 7 jours, mais seulement dans 22 % des cas en 48 h, délai médian 54 h
+  (52 détections sur 55 par le seuil par station). Même conclusion que le déménagement : une dégradation durable
+  se joue au troisième passage, seul un monitor plus fréquent passerait sous 48 h.
 - Les quantiles 99 % reposent sur 55 passages qui se chevauchent : ce sont en pratique les maximums observés.
   Un taux de 2 % = 1 passage sur 55.
