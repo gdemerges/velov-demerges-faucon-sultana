@@ -117,7 +117,7 @@
         "thresholds": "calibrés 3 j",
         "starts": 55,
         "detected_48h": 0.582,
-        "detected_7d": 0.782,
+        "detected_7d": 0.727,
         "median_delay_h": 30.0
       },
       {
