@@ -246,8 +246,35 @@ Code de sortie : 0 tout va bien, 1 alerte de performance, 2 rien à surveiller.
 |---|---|---|
 | Colonnes en dérive (score > 0,1), erreur stable | équipe data, dans la semaine | lire `reports/drift.html` : saisonnalité attendue (température) ou défaut de qualité (contrats S3) ? une note dans la model card ; **pas de réentraînement automatique** |
 | Ratio global modèle / persistance > 0,87 (fenêtre de 3 jours) | équipe data, sous 24 h | comparer à l'entraînement (0,71) ; réentraîner (`velov.retrain`), puis la règle de S4 décide (`velov.promote`) et un membre du binôme valide ; `release.sh` |
-| Une station nettement au-dessus de la persistance (ratio > 1,19, au moins 64 prédictions) | équipe data, sous 24 h | `reports/stations.csv` : les stations en défaut partagent-elles un profil (bureaux, quartier) ? changement d'usage (déménagement) : réentraîner sur des données récentes ; capteur ou station en panne : exclure la station et ouvrir un ticket |
+| Une station nettement au-dessus de la persistance (ratio > 1,19, au moins 64 prédictions) | équipe data, sous 24 h | `reports/stations.csv` donne les stations ; la cause se lit dans la table `predictions` (requête ci-dessous). **Capteur bloqué** (une seule valeur de `bikes_available` pendant des heures) : exclure la station et ouvrir un ticket, ne pas réentraîner. **Capacité réduite** (`capacity` en baisse : chantier, bornes hors service) : ne pas réentraîner, la situation est temporaire et un modèle appris dessus serait faux à la fin des travaux ; noter stations et dates dans la model card, accepter l'alerte sur ces stations jusqu'à la fin des travaux, puis vérifier que leur ratio redescend. **Changement d'usage** (capteur et capacité normaux, stations d'un même profil, ex. bureaux) : réentraîner sur des données récentes |
 | Code 2 (aucune prédiction) | astreinte | l'API ne journalise plus : section 4, « Prédictions non journalisées » |
+
+Distinguer les trois causes d'une alerte par station (remplacer `4,5,6` par les stations de `stations.csv`) :
+```bash
+docker compose exec -T db psql -U velov -d velov <<'SQL'
+with p as (
+  select distinct on (station_id, observed_at) station_id, observed_at, capacity, bikes_available
+  from predictions
+  where observed_at > now() - interval '3 days' and station_id in (4,5,6)
+  order by station_id, observed_at, created_at desc
+), paliers as (
+  select *, count(*) filter (where change) over (partition by station_id order by observed_at) as palier
+  from (select *, bikes_available is distinct from lag(bikes_available)
+                  over (partition by station_id order by observed_at) as change from p) x
+)
+select station_id, min(capacity) as cap_min, max(capacity) as cap_max, max(n) as plus_long_palier_h
+from (select station_id, capacity, count(*) over (partition by station_id, palier) as n from paliers) t
+group by station_id order by station_id;
+SQL
+```
+- `cap_min < cap_max` : capacité réduite pendant la fenêtre (chantier, bornes hors service).
+- `plus_long_palier_h` au-delà de 12 h : capteur bloqué. Sur l'historique simulé, le plus long palier normal
+  est de 10 h ; sur les vraies stations, une station vide toute la nuit peut aussi rester à 0 : vérifier l'heure.
+- Ni l'un ni l'autre : changement d'usage.
+
+Requête testée le 10/12 sur un PostgreSQL local, table `predictions` remplie avec 3 jours d'historique simulé où
+capteur et chantier sont injectés : palier de 24 h sur une station figée, capacité 28 puis 14 sur une station en
+chantier, palier de 3 h sur une station normale. Pas encore lancée sur la base de la VM.
 
 Une dérive ne promeut jamais un modèle toute seule : la règle de S4 et un humain décident.
 
