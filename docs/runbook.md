@@ -65,7 +65,8 @@ curl -s -m 3 http://$VM:8000/ready                                            # 
 | Latence élevée | file d'attente (débit proche de la capacité) ou CPU bridé | section 8 : comparer `X-Process-Time-Ms` à la latence client ; `docker stats --no-stream` | section 8, « près du plafond » |
 | L'API ne démarre pas, `RuntimeError: API_KEY absente ou trop courte` dans les logs | `API_KEY` absente de `.env` (VM) ou secret non injecté (Fargate) | `grep -c ^API_KEY= .env` ; Fargate : `describe-task-definition`, champ `secrets` | section 11, « Mettre une clé en place » |
 | `401` en masse côté client | client sans clé, ou clé changée sans prévenir les clients (rotation) | `docker compose logs proxy \| grep '" 401 '` : quelles adresses ? | donner la clé courante au client par un canal sûr ; si personne n'attend ces appels : tentative d'accès, section 11 |
-| `429` côté client | plus de `RATE_LIMIT_PER_MINUTE` appels par minute avec la même clé (1 200 par défaut) | en-tête `Retry-After` de la réponse ; débit dans Grafana | client légitime : `/v1/predict/batch` (1 000 lignes par appel) ; test de charge : `RATE_LIMIT_PER_MINUTE=0` le temps de la mesure |
+| L'API ne démarre pas, « Empreinte du modèle … différente de celle du registre » dans les logs | le modèle de l'image ou de S3 n'est pas la version que le registre désigne : modèle remplacé, ou `MODEL_SHA256` / `EXPECTED_MODEL_SHA256` d'une autre version | comparer `sha256sum` du `model.onnx` déployé au tag `model_sha256` de la version (interface MLflow) | **ne pas** vider la variable pour forcer le démarrage : relivrer depuis le registre (`./scripts/release.sh`) ; si le fichier a été modifié sans livraison, traiter comme un incident de sécurité (section 11, escalade) |
+| `429` côté client | plus de `RATE_LIMIT_PER_MINUTE` appels par minute avec la même clé (1 200 par défaut) dans l'API, ou plus de 20 req/s (burst 40) par clé au proxy Nginx | en-tête `Retry-After` : présent si c'est l'API, absent si c'est Nginx ; débit dans Grafana | client légitime : `/v1/predict/batch` (1 000 lignes par appel) ; test de charge : `RATE_LIMIT_PER_MINUTE=0` le temps de la mesure |
 | `422` en masse côté client | client hors contrat (timestamp sans fuseau, champ inconnu, vélos > capacité) | corps de la réponse (`detail`) | corriger le client : ce n'est pas une panne de l'API (EX-01) |
 
 ## 5. Déployer une nouvelle version du modèle
@@ -347,6 +348,20 @@ fois : la changer coupe tous les clients qui ont l'ancienne, ce qui est le but e
 Pour lire la clé courante, la mettre dans une variable du terminal, jamais dans un fichier :
 - VM : `export API_KEY=$(grep ^API_KEY= .env | cut -d= -f2-)` ;
 - cloud : `export API_KEY=$(aws secretsmanager get-secret-value --secret-id velov/$B/api-key --query SecretString --output text)`.
+
+**Rotation planifiée, sans coupure** (clé qui arrive à échéance, départ d'un membre de l'équipe : pas de fuite) :
+
+1. VM : dans `.env`, `API_KEY_PREVIOUS=<clé actuelle>` puis `API_KEY=$(openssl rand -hex 32)`, et
+   `docker compose up -d --no-build --wait api`. Les deux clés sont acceptées.
+2. Donner la nouvelle clé aux clients (canal sûr).
+3. Suivre `velov_api_key_previous_total` (Prometheus, `http://<hôte>:9090/graph`, `increase(velov_api_key_previous_total[1h])`) :
+   l'ancienne clé ne sert plus quand l'augmentation reste à 0.
+4. Retirer `API_KEY_PREVIOUS` de `.env`, puis `docker compose up -d --no-build --wait api`. L'ancienne clé est alors en
+   401.
+
+Sur Fargate, même chose avec une variable `API_KEY_PREVIOUS` injectée depuis un second secret, le temps de la
+transition. L'API refuse de démarrer si `API_KEY_PREVIOUS` est trop courte ou égale à `API_KEY` : c'est une erreur de
+manipulation. **Après une fuite, ne jamais poser `API_KEY_PREVIOUS`** : tableau ci-dessus.
 
 **Durée de la rotation** (Should, à mesurer) : temps entre la décision et le moment où l'ancienne clé est refusée
 partout, VM comprise. Mesure : `date +%T` avant la première commande, puis boucle
