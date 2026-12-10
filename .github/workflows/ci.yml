@@ -131,6 +131,13 @@ jobs:
         run: |
           test "$(docker exec api id -u)" != "0"
           curl -fsS http://127.0.0.1:8000/v1/model
+      - name: Entrée hostile refusée en 422 par l'image, jamais 500 (EX-01)
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8000/v1/predict \
+            -H 'content-type: application/json' \
+            -d '{"station_id":2,"timestamp":"2026-10-06T08:00:00+02:00","capacity":20,"bikes_available":12,"temperature":NaN,"is_raining":false}')
+          echo "NaN -> $code"
+          test "$code" = 422
 
   supervision:
     name: supervision (règles Prometheus vérifiées et testées)
