@@ -100,6 +100,11 @@ Tests de qualité (`dbt/models/*/*.yml`, `dbt/tests/`) : `not_null`, `relationsh
 capacité dans [1, 80] avec seuil (avertissement dès 1 ligne, échec au-delà de 5), unicité (station, heure),
 absence de regard vers le futur. Un test silver en échec empêche la reconstruction de gold.
 
+Fraîcheur (TP3, Stretch) : `cd dbt && dbt source freshness --profiles-dir .` avertit après 2 h sans relevé dans
+`bronze.station_status` et échoue après 3 h. Une collecte arrêtée ne fait pas échouer `dbt build` (gold se
+reconstruit sur des données figées) : le build horaire (`scripts/dbt_build.sh`) pousse donc l'âge du dernier
+relevé, et l'alerte `CollecteArretee` se déclenche au-delà de 3 h.
+
 Choix batch / micro-batch / streaming : [ADR-0002](docs/adr/0002-batch-micro-batch-streaming.md).
 Exploitation : [runbook](docs/runbook.md).
 
