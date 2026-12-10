@@ -15,6 +15,14 @@
     },
     "detection": [
       {
+        "scenario": "capteur",
+        "thresholds": "seuils TP6",
+        "starts": 55,
+        "detected_48h": 0.218,
+        "detected_7d": 0.491,
+        "median_delay_h": 54.0
+      },
+      {
         "scenario": "demenagement",
         "thresholds": "seuils TP6",
         "starts": 55,
@@ -47,6 +55,14 @@
       "normal_runs": 55
     },
     "detection": [
+      {
+        "scenario": "capteur",
+        "thresholds": "calibrés 2 j",
+        "starts": 55,
+        "detected_48h": 0.891,
+        "detected_7d": 0.891,
+        "median_delay_h": 30.0
+      },
       {
         "scenario": "demenagement",
         "thresholds": "calibrés 2 j",
@@ -81,6 +97,14 @@
     },
     "detection": [
       {
+        "scenario": "capteur",
+        "thresholds": "calibrés 3 j",
+        "starts": 55,
+        "detected_48h": 0.582,
+        "detected_7d": 0.782,
+        "median_delay_h": 30.0
+      },
+      {
         "scenario": "demenagement",
         "thresholds": "calibrés 3 j",
         "starts": 55,
@@ -113,6 +137,14 @@
       "normal_runs": 55
     },
     "detection": [
+      {
+        "scenario": "capteur",
+        "thresholds": "calibrés 7 j",
+        "starts": 55,
+        "detected_48h": 0.073,
+        "detected_7d": 0.291,
+        "median_delay_h": 78.0
+      },
       {
         "scenario": "demenagement",
         "thresholds": "calibrés 7 j",
