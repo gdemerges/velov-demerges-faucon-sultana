@@ -6,6 +6,12 @@ sources:
     schema: bronze
     tables:
       - name: station_status
+        # Un relevé par heure : au-delà de 2 h sans relevé, la collecte a sauté ; au-delà de 3 h, elle est arrêtée.
+        # dbt build ne le voit pas (gold se reconstruit sans erreur sur des données figées) : dbt source freshness, si.
+        loaded_at_field: observed_at
+        freshness:
+          warn_after: {count: 2, period: hour}
+          error_after: {count: 3, period: hour}
         columns:
           - name: station_id
             data_tests: [not_null]
