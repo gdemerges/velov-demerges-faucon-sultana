@@ -9,6 +9,8 @@ services:
       - "127.0.0.1:${DB_PORT:-5432}:5432"   # accès local pour l'ingestion et dbt (jamais exposé hors machine)
     volumes:
       - pgdata:/var/lib/postgresql/data
+    # Redémarre après un plantage ou un reboot de la VM : sans base, aucune prédiction n'est journalisée (EX-08).
+    restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U velov -d velov"]
       interval: 5s
@@ -27,6 +29,8 @@ services:
       DATABASE_URL: postgresql://velov:${POSTGRES_PASSWORD}@db:5432/velov
     ports:
       - "${API_PORT:-8000}:8000"
+    # Redémarre après un plantage ou un reboot de la VM (EX-09) ; un docker compose stop reste respecté.
+    restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
