@@ -228,7 +228,7 @@ API_IMAGE=velov-api:m1-<commit> docker compose up -d --no-build --wait api   # r
 ```
 
 **Stretch : réentraînement planifié** : crontab de la VM, chaque lundi à 6 h (`velov.retrain` enregistre un
-challenger et affiche la décision ; un membre du binôme valide avec `--apply`). La ligne complète est dans
+challenger et affiche la décision ; un membre du trinôme valide avec `--apply`). La ligne complète est dans
 l'en-tête de `src/velov/retrain.py`. Le runner GitHub ne joint pas le registre : pas de réentraînement dans la CI.
 
 | Exigence | Preuve |
@@ -387,7 +387,7 @@ ruff, la somme des étapes du banc comparée à `_predict()` appelé tel quel, l
 répétition du palier du coude. Corrigé en cours de route : les paliers relancés sans `MSYS_NO_PATHCONV` (Git Bash
 réécrivait les chemins passés à Locust), et la première capture des compteurs cgroup (chemin réécrit de la même façon).
 L'audit du locustfile IA (six défauts) a été rédigé par l'assistant, pas « sans assistant » comme le demande l'énoncé :
-à refaire en binôme avant l'oral.
+à refaire en trinôme avant l'oral.
 
 
 ## Exploiter le service (TP6) : HTTPS, métriques, alertes, dérive
@@ -443,7 +443,7 @@ Une alerte (code 1) laisse une ligne dans `logs/monitor.log` et dans `journalctl
 vérifié en rejouant la semaine « déménagement ». La même crontab lance `dbt build` toutes les heures
 (`scripts/dbt_build.sh`).
 
-Audit de la supervision écrite par une IA (Should) : [docs/audit_tp6.md](docs/audit_tp6.md), fait au TP7 par l'assistant avec l'accord du binôme.
+Audit de la supervision écrite par une IA (Should) : [docs/audit_tp6.md](docs/audit_tp6.md), fait au TP7 par l'assistant avec l'accord du trinôme.
 
 **Extension choisie** : Monitoring ML planifié (★★★), [docs/extension.md](docs/extension.md).
 
@@ -517,7 +517,7 @@ IA déclarée (TP7) : Claude Code (Opus 5.5) a intégré les fichiers fournis (`
 l'API ONNX. Il a écrit `velov.batch` et ses tests, ainsi que les gabarits du batch, du scheduler et de la tâche ARM64,
 et a étendu `teardown.sh`. Il a aussi créé les ressources AWS par la CLI, lancé les mesures, lu les tarifs dans l'API
 Price List et rédigé `docs/couts.md`, l'ADR-0006 et cette section. Il a aussi produit la définition de tâche « écrite
-par une IA » (`exercices/s7_audit/`) et rédigé son audit, avec l'accord du binôme.
+par une IA » (`exercices/s7_audit/`) et rédigé son audit, avec l'accord du trinôme.
 
 Vérifications :
 - pytest et ruff ;
@@ -528,9 +528,9 @@ Vérifications :
 
 ## Audits des exercices en mode « IA imposée »
 
-Faits par l'assistant (Claude Code) avec l'accord du binôme. Chaque défaut est vérifié par une mesure ou une
+Faits par l'assistant (Claude Code) avec l'accord du trinôme. Chaque défaut est vérifié par une mesure ou une
 exécution, pas seulement à la lecture. La comparaison « liste humaine contre liste de l'IA » demandée par les
-énoncés reste à faire en binôme.
+énoncés reste à faire en trinôme.
 
 | Séance | Fichier audité | Audit | Ce qui le prouve |
 |---|---|---|---|
