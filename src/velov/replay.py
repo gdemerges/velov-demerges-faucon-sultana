@@ -14,6 +14,8 @@ Scénarios (injectés par l'intervenant, ou par vous pour tester le monitoring) 
     froid         -15 °C sur toute la semaine
     demenagement  à partir du 3e jour, les stations de bureaux (2, 5, 8...) se
                   comportent comme des stations résidentielles
+    capteur       à partir du 3e jour, le capteur de 3 stations (les 3 premiers
+                  identifiants) reste bloqué 24 h sur sa dernière valeur
 
 Usage :
     python -m velov.replay --url https://192.168.1.2xx --cacert certs/velov.crt
@@ -33,7 +35,9 @@ import pandas as pd
 from velov.features import LOCAL_TZ, RAW_COLUMNS
 from velov.train import load_table
 
-SCENARIOS = ("normal", "froid", "demenagement")
+SCENARIOS = ("normal", "froid", "demenagement", "capteur")
+STUCK_STATIONS = 3  # scénario capteur : nombre de stations dont le capteur se bloque
+STUCK_FOR = pd.Timedelta(hours=24)
 
 
 def last_days(df: pd.DataFrame, days: int) -> pd.DataFrame:
@@ -44,7 +48,8 @@ def last_days(df: pd.DataFrame, days: int) -> pd.DataFrame:
 
 def apply_scenario(df: pd.DataFrame, scenario: str, start: pd.Timestamp | None = None) -> pd.DataFrame:
     """Injecte un scénario à partir de `start` (par défaut : dès le début pour le froid, au 3e jour pour le
-    déménagement). `start` sert au backtest du monitoring (velov.backtest), qui fait varier le début."""
+    déménagement et le capteur bloqué). `start` sert au backtest du monitoring (velov.backtest), qui fait
+    varier le début."""
     out = df.copy()
     if scenario == "froid":
         hit = out["timestamp"] >= (start if start is not None else out["timestamp"].min())
@@ -60,6 +65,17 @@ def apply_scenario(df: pd.DataFrame, scenario: str, start: pd.Timestamp | None =
         out.loc[moved, "bikes_available"] = np.clip(
             np.rint(occ * out.loc[moved, "capacity"]), 0, out.loc[moved, "capacity"]
         ).astype(int)
+    elif scenario == "capteur":
+        if start is None:
+            start = out["timestamp"].min() + pd.Timedelta(days=2)
+        # bikes_available figé pendant 24 h sur la valeur lue au début de la panne (capacité et météo intactes).
+        stuck = sorted(out["station_id"].unique())[:STUCK_STATIONS]
+        for station in stuck:
+            mine = out["station_id"] == station
+            hit = mine & (out["timestamp"] >= start) & (out["timestamp"] < start + STUCK_FOR)
+            if hit.any():
+                first = out.loc[hit, "timestamp"].idxmin()
+                out.loc[hit, "bikes_available"] = out.at[first, "bikes_available"]
     elif scenario != "normal":
         raise ValueError(f"Scénario inconnu : {scenario} (choix : {', '.join(SCENARIOS)})")
     return out

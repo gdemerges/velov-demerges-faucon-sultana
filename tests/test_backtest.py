@@ -52,3 +52,20 @@ def test_scenario_starts_at_given_date():
     assert np.allclose(cold.loc[~before, "temperature"], raw.loc[~before, "temperature"] - 15, atol=0.11)
     moved = apply_scenario(raw, "demenagement", start=start)
     assert (moved.loc[before, "bikes_available"] == raw.loc[before, "bikes_available"]).all()
+
+
+def test_stuck_sensor_freezes_three_stations_for_one_day():
+    raw = simulate(days=6, n_stations=5)
+    raw["timestamp"] = pd.to_datetime(raw["timestamp"], utc=True)
+    start = raw["timestamp"].min() + pd.Timedelta(days=2)
+    stuck = apply_scenario(raw, "capteur", start=start)
+    during = (raw["timestamp"] >= start) & (raw["timestamp"] < start + pd.Timedelta(hours=24))
+    frozen = raw["station_id"].isin([1, 2, 3])
+    for station in (1, 2, 3):
+        rows = stuck[(stuck["station_id"] == station) & during]
+        assert len(rows) == 24
+        assert rows["bikes_available"].nunique() == 1  # capteur figé sur sa valeur au début de la panne
+        assert rows["bikes_available"].iloc[0] == raw.loc[rows.index[0], "bikes_available"]
+    # Ailleurs (autres stations, avant et après la panne), rien ne change.
+    assert (stuck.loc[~(frozen & during)] == raw.loc[~(frozen & during)]).all().all()
+    assert apply_scenario(raw, "capteur")["bikes_available"].ne(raw["bikes_available"]).any()  # défaut : 3e jour
