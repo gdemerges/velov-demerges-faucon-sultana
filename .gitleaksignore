@@ -1,0 +1,12 @@
+# Faux positifs gitleaks, examinés un par un (EX-06). Format : commit:fichier:règle:ligne.
+# Toute nouvelle entrée doit être un faux positif vérifié : un vrai secret se révoque, il ne s'ignore pas.
+
+# TP8 : en-têtes X-API-Key de test. « mauvaise-cle-de-ci » et « mauvaise-cle-du-tp8 » sont des valeurs
+# fausses exprès (on attend 401) ; la vraie clé vient de $API_KEY_FILE (CI) ou de Secrets Manager (AWS).
+7a177619cb5767d364a661007ede70a45ad969f0:.github/workflows/ci.yml:curl-auth-header:177
+7a177619cb5767d364a661007ede70a45ad969f0:scripts/securiser_aws.sh:curl-auth-header:91
+7a177619cb5767d364a661007ede70a45ad969f0:scripts/securiser_aws.sh:generic-api-key:93
+# Mêmes lignes, vues par « gitleaks dir » (scan du dossier, sans commit).
+.github/workflows/ci.yml:curl-auth-header:182
+scripts/securiser_aws.sh:curl-auth-header:91
+scripts/securiser_aws.sh:generic-api-key:93
