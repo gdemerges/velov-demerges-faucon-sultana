@@ -7,7 +7,8 @@
 # - flock : si un build dure encore, le suivant est sauté plutôt que lancé en parallèle ;
 # - une ligne par passage dans logs/dbt_build.log (OK ou ÉCHEC), le détail du dernier build dans dbt/logs/.
 # Un échec ne casse rien : gold garde sa dernière version valide (tests bloquants), et la ligne ÉCHEC reste.
-# Le résultat est poussé dans le Pushgateway : Prometheus alerte (DbtBuildEnEchec, DbtBuildAbsent) vers Discord.
+# Le résultat est poussé dans le Pushgateway : Prometheus alerte (DbtBuildEnEchec, DbtBuildAbsent, CapteurBloque)
+# vers Discord.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p logs
@@ -31,8 +32,12 @@ fi
 summary=$(grep -Eo "PASS=[0-9]+ WARN=[0-9]+ ERROR=[0-9]+ SKIP=[0-9]+" logs/dbt_build.last.txt | tail -1)
 echo "$(date -u +%FT%TZ) $status en $(( $(date +%s) - start )) s ${summary}" >>"$LOG"
 ok=0; [ "$status" = OK ] && ok=1
-printf 'velov_dbt_build_success %s\nvelov_dbt_build_duration_seconds %s\nvelov_dbt_build_last_run_timestamp_seconds %s\n' \
-    "$ok" "$(( $(date +%s) - start ))" "$(date +%s)" \
+# Stations au capteur figé (test dbt capteur_bloque, avertissement) : -1 si le test n'a pas tourné.
+stuck=$(.venv/bin/python -c "import json; r = json.load(open('dbt/target/run_results.json')); \
+print(next((x['failures'] or 0 for x in r['results'] if x['unique_id'] == 'test.velov.capteur_bloque'), -1))" \
+    2>/dev/null || echo -1)
+printf 'velov_dbt_build_success %s\nvelov_dbt_build_duration_seconds %s\nvelov_dbt_build_last_run_timestamp_seconds %s\nvelov_capteurs_bloques %s\n' \
+    "$ok" "$(( $(date +%s) - start ))" "$(date +%s)" "$stuck" \
     | curl -fsS --max-time 10 --data-binary @- http://127.0.0.1:9091/metrics/job/velov_dbt >/dev/null 2>&1 \
     || echo "$(date -u +%FT%TZ) AVERTISSEMENT Pushgateway injoignable : Prometheus ne voit pas ce passage" >>"$LOG"
 [ "$ok" = 1 ]
