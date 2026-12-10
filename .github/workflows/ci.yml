@@ -158,3 +158,10 @@ jobs:
           docker run --rm --add-host api:127.0.0.1 --add-host grafana:127.0.0.1 \
             -v "$PWD/docker/nginx/velov.conf:/etc/nginx/conf.d/default.conf:ro" -v /tmp/certs:/etc/nginx/certs:ro \
             nginx:1.30-alpine nginx -t
+      - name: JSON de deploy/ et du tableau Grafana lisibles, sans compte ni clé AWS (TP7)
+        run: |
+          for f in deploy/*/*.json docker/grafana/dashboards/*.json; do python -m json.tool "$f" >/dev/null; done
+          # Les gabarits portent ${ACCOUNT}, jamais l'identifiant à 12 chiffres ni une clé d'accès.
+          if grep -rnE '\b[0-9]{12}\b|AKIA[0-9A-Z]{16}' deploy/; then
+            echo "identifiant de compte ou clé AWS dans deploy/" >&2; exit 1
+          fi
