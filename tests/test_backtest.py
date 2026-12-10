@@ -81,3 +81,13 @@ def test_works_halve_capacity_of_one_neighbourhood():
     assert (works.loc[hit, "bikes_available"] <= works.loc[hit, "capacity"]).all()
     assert (works.loc[hit, "bikes_available"] < raw.loc[hit, "bikes_available"]).any()  # des vélos ne tiennent plus
     assert (works.loc[~hit] == raw.loc[~hit]).all().all()  # autres stations et avant le chantier : inchangés
+
+
+def test_late_alert_after_a_short_incident_does_not_count():
+    start, window = pd.Timestamp("2026-08-10T00:00Z"), pd.Timedelta(days=3)
+    run = [start + pd.Timedelta(hours=6) + k * pd.Timedelta(days=1) for k in range(7)]
+    # Panne de 24 h : vue jusqu'au passage à D + 78 h (fenêtre ]D + 6 h, D + 78 h]), plus après.
+    seen = [backtest.incident_in_window("capteur", start, r, window) for r in run]
+    assert seen == [True, True, True, True, False, False, False]
+    # Incident durable (chantier) : toujours dans la fenêtre.
+    assert all(backtest.incident_in_window("chantier", start, r, window) for r in run)

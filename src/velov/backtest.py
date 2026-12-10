@@ -15,8 +15,9 @@ semaine ordinaire ? On rejoue l'historique comme si velov.monitor avait tourné 
      chaque passage : calibrer station par station donnerait ~1 - 0,99^20 = 18 % de passages en alerte) ;
    arrondis au centième supérieur.
 3. Scénarios injectés à une date de début D (chaque jour possible) : le monitor tourne à D + 6 h, D + 30 h...
-   Délai = premier passage en alerte - D. Comparaison seuils du TP6 / seuils calibrés : fausses alertes,
-   détection en 48 h et en 7 jours, délai médian.
+   Délai = premier passage en alerte - D. Une alerte ne compte que si l'incident touche encore la fenêtre jugée :
+   une panne de 24 h sortie de la fenêtre n'est plus détectable, une alerte après coup est du bruit.
+   Comparaison seuils du TP6 / seuils calibrés : fausses alertes, détection en 48 h et en 7 jours, délai médian.
 
 Usage :
     python -m velov.backtest --data data/velov_history.csv --out docs/backtest
@@ -36,7 +37,7 @@ import pandas as pd
 
 from velov import monitor
 from velov.features import FEATURES, TARGET, make_training_frame
-from velov.replay import apply_scenario
+from velov.replay import STUCK_FOR, apply_scenario
 from velov.train import DEFAULT_PARAMS, build_pipeline, load_table
 
 DAY = pd.Timedelta(days=1)
@@ -50,6 +51,8 @@ BLOCK_HOURS = 6
 TARGET_HALF_WIDTH = 0.1
 QUANTILE = 0.99
 SCENARIOS = ("froid", "demenagement", "capteur", "chantier")
+# Durée des incidents qui s'arrêtent d'eux-mêmes ; les autres durent jusqu'à la fin des données.
+INCIDENT_LENGTH = {"capteur": STUCK_FOR}
 
 
 @dataclass(frozen=True)
@@ -195,6 +198,12 @@ def false_alarms(runs: pd.DataFrame, stations: pd.DataFrame, th: Thresholds) -> 
 # --- 3. Scénarios --------------------------------------------------------------------------------
 
 
+def incident_in_window(scenario: str, start: pd.Timestamp, run_at: pd.Timestamp, window: pd.Timedelta) -> bool:
+    """Le passage à `run_at` juge-t-il encore des heures touchées par l'incident commencé à `start` ?"""
+    length = INCIDENT_LENGTH.get(scenario)
+    return length is None or start + length > run_at - window
+
+
 def scenario_delays(
     raw: pd.DataFrame,
     models: dict,
@@ -213,6 +222,8 @@ def scenario_delays(
             delay, by = None, None
             for k in range(7):
                 run_at = start + RUN_HOUR + k * DAY
+                if not incident_in_window(scenario, start, run_at, window):
+                    break  # incident sorti de la fenêtre : les passages suivants ne peuvent plus le voir
                 overall, by_station = monitor.performance(judged_at(preds, run_at, window))
                 found = monitor.alerts(
                     overall, by_station, th.ratio_max, th.station_ratio_max, th.station_min_predictions
