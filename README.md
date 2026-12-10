@@ -209,14 +209,15 @@ pire que la persistance, fenêtres différentes) avant d'être appliquée.
 
 | Job | Vérifie | Exigences |
 |---|---|---|
-| `tests` | `ruff check`, `ruff format --check`, pytest (API, features, contrat, ONNX, modèle, registre) | EX-01, EX-03, EX-05, EX-13, EX-14 |
+| `tests` | `ruff check`, `ruff format --check`, pytest (API, entrées hostiles, features, contrat, ONNX, modèle, registre), avertissements traités comme des erreurs | EX-01, EX-03, EX-05, EX-13, EX-14 |
 | `secrets` | gitleaks 8.30.1 sur tout l'historique (`fetch-depth: 0`), binaire vérifié par SHA-256 | EX-06 |
 | `data` | ingestion simulée, `dbt build` sur PostgreSQL, entraînement `--from-gold` (Pandera) | EX-10 à EX-12 |
-| `image` (après `tests` et `secrets`) | build, `/ready` en 200 sous 60 s (sinon logs), utilisateur non-root, `/v1/model` | EX-02 |
+| `image` (après `tests` et `secrets`) | build, `/ready` en 200 sous 60 s (sinon logs), utilisateur non-root, `/v1/model`, `NaN` refusé en 422 | EX-01, EX-02 |
+| `supervision` | `promtool check config`, `promtool test rules` (`docker/prometheus/alerts_test.yml`), `nginx -t`, JSON de `deploy/` et du tableau Grafana sans compte ni clé AWS | EX-19, EX-20, EX-22 |
 
 Actions épinglées par SHA de commit (`actions/checkout` v7.0.1, `actions/setup-python` v7.1.0).
 Protection de `main` (EX-15), une fois dans les réglages du fork : *Settings > Branches > Add rule* sur `main`,
-« Require status checks to pass » avec les quatre jobs du workflow `ci`, et « Require a pull request before merging ».
+« Require status checks to pass » avec les cinq jobs du workflow `ci`, et « Require a pull request before merging ».
 
 **Should : livrer le champion sur la VM, et revenir en arrière** ([ADR-0004](docs/adr/0004-livraison-du-modele.md)) :
 
