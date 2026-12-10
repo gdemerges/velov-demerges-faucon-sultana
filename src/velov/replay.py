@@ -16,6 +16,8 @@ Scénarios (injectés par l'intervenant, ou par vous pour tester le monitoring) 
                   comportent comme des stations résidentielles
     capteur       à partir du 3e jour, le capteur de 3 stations (les 3 premiers
                   identifiants) reste bloqué 24 h sur sa dernière valeur
+    chantier      à partir du 3e jour, un quartier (5 stations voisines par
+                  l'identifiant, du 4e au 8e) perd la moitié de ses bornes
 
 Usage :
     python -m velov.replay --url https://192.168.1.2xx --cacert certs/velov.crt
@@ -35,9 +37,12 @@ import pandas as pd
 from velov.features import LOCAL_TZ, RAW_COLUMNS
 from velov.train import load_table
 
-SCENARIOS = ("normal", "froid", "demenagement", "capteur")
+SCENARIOS = ("normal", "froid", "demenagement", "capteur", "chantier")
 STUCK_STATIONS = 3  # scénario capteur : nombre de stations dont le capteur se bloque
 STUCK_FOR = pd.Timedelta(hours=24)
+# Scénario chantier : le simulateur n'a pas de coordonnées, le « quartier » est un bloc d'identifiants voisins,
+# pris après les stations du capteur bloqué pour que les deux scénarios ne touchent pas les mêmes stations.
+WORKS_STATIONS = slice(3, 8)
 
 
 def last_days(df: pd.DataFrame, days: int) -> pd.DataFrame:
@@ -48,7 +53,7 @@ def last_days(df: pd.DataFrame, days: int) -> pd.DataFrame:
 
 def apply_scenario(df: pd.DataFrame, scenario: str, start: pd.Timestamp | None = None) -> pd.DataFrame:
     """Injecte un scénario à partir de `start` (par défaut : dès le début pour le froid, au 3e jour pour le
-    déménagement et le capteur bloqué). `start` sert au backtest du monitoring (velov.backtest), qui fait
+    déménagement, le capteur bloqué et le chantier). `start` sert au backtest du monitoring (velov.backtest), qui fait
     varier le début."""
     out = df.copy()
     if scenario == "froid":
@@ -76,6 +81,14 @@ def apply_scenario(df: pd.DataFrame, scenario: str, start: pd.Timestamp | None =
             if hit.any():
                 first = out.loc[hit, "timestamp"].idxmin()
                 out.loc[hit, "bikes_available"] = out.at[first, "bikes_available"]
+    elif scenario == "chantier":
+        if start is None:
+            start = out["timestamp"].min() + pd.Timedelta(days=2)
+        # Moitié des bornes fermées jusqu'à la fin : les vélos au-delà de la nouvelle capacité ne tiennent plus.
+        works = sorted(out["station_id"].unique())[WORKS_STATIONS]
+        hit = out["station_id"].isin(works) & (out["timestamp"] >= start)
+        out.loc[hit, "capacity"] = (out.loc[hit, "capacity"] // 2).clip(lower=1)
+        out.loc[hit, "bikes_available"] = out.loc[hit, "bikes_available"].clip(upper=out.loc[hit, "capacity"])
     elif scenario != "normal":
         raise ValueError(f"Scénario inconnu : {scenario} (choix : {', '.join(SCENARIOS)})")
     return out
