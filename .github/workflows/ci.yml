@@ -131,3 +131,22 @@ jobs:
         run: |
           test "$(docker exec api id -u)" != "0"
           curl -fsS http://127.0.0.1:8000/v1/model
+
+  supervision:
+    name: supervision (règles Prometheus vérifiées et testées)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PROMETHEUS_IMAGE: prom/prometheus:v3.13.5  # même version que compose.monitoring.yaml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: promtool check config et rules (EX-20)
+        run: |
+          docker run --rm -v "$PWD/docker/prometheus:/etc/prometheus:ro" --entrypoint promtool \
+            "$PROMETHEUS_IMAGE" check config /etc/prometheus/prometheus.yml
+      - name: promtool test rules (chaque alerte se déclenche sur son symptôme, pas en régime normal)
+        run: |
+          docker run --rm -v "$PWD/docker/prometheus:/p:ro" --entrypoint promtool \
+            "$PROMETHEUS_IMAGE" test rules /p/alerts_test.yml
