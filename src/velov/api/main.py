@@ -10,10 +10,15 @@ Endpoints attendus (niveaux du TP1 : Must, Should, Stretch) :
     GET  /v1/model          [S4]      quel modèle tourne : version du registre, run, données (EX-13)
     GET  /metrics           [S6]      métriques Prometheus (débit, erreurs, latence, modèle servi)
 
+Les routes métier (/v1/predict, /v1/predict/batch) exigent l'en-tête X-API-Key (TP8, security.py) ; au-delà de
+RATE_LIMIT_PER_MINUTE appels par clé, 429. /health, /ready, /v1/model et /metrics restent sans clé (ADR-0007).
+
 Chaque réponse porte l'en-tête X-Process-Time-Ms : le temps passé DANS l'API (S1, mesuré au TP5).
 /metrics n'est lu que par Prometheus, dans le réseau du compose : le proxy le renvoie en 404 (EX-19).
 
 Configuration :
+    API_KEY    obligatoire, 16 caractères au moins : sans elle l'API refuse de démarrer (TP8)
+    RATE_LIMIT_PER_MINUTE  appels par minute et par clé (défaut 1200, 0 = sans limite)
     MODEL_DIR  dossier contenant le modèle et metadata.json (défaut : models)
     MODEL_URI  optionnel, s3://<bucket>/models/v<N> : le dossier est téléchargé depuis S3 au
                démarrage et prend le pas sur MODEL_DIR (S7, voir model_source.py)
@@ -34,7 +39,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from prometheus_client import Gauge
@@ -48,6 +53,7 @@ from velov.api.schemas import (
     PredictionRequest,
     PredictionResponse,
 )
+from velov.api.security import check_configured, rate_limit
 from velov.artifact import METADATA_FILENAME, onnx_feeds, onnx_session, sha256_of
 from velov.features import FEATURES, add_features
 
@@ -79,6 +85,8 @@ def load_model(model_dir: Path) -> tuple[object, dict]:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Fourni : exécuté une fois au démarrage (avant yield) et à l'arrêt (après yield)."""
+    # Avant tout le reste, et hors du try : sans clé d'API, l'API refuse de démarrer (TP8).
+    check_configured()
     source = os.getenv("MODEL_URI") or os.getenv("MODEL_DIR", "models")
     try:
         model_dir = resolve_model_dir(os.getenv("MODEL_URI"), os.getenv("MODEL_DIR", "models"))
@@ -187,14 +195,14 @@ def _log(items: list[PredictionRequest], responses: list[PredictionResponse]) ->
         logger.exception("Échec de l'enregistrement de la prédiction")
 
 
-@app.post("/v1/predict", response_model=PredictionResponse)
+@app.post("/v1/predict", response_model=PredictionResponse, dependencies=[Depends(rate_limit)])
 def predict(request: PredictionRequest) -> PredictionResponse:
     responses = _predict([request])
     _log([request], responses)
     return responses[0]
 
 
-@app.post("/v1/predict/batch", response_model=BatchPredictionResponse)
+@app.post("/v1/predict/batch", response_model=BatchPredictionResponse, dependencies=[Depends(rate_limit)])
 def predict_batch(request: BatchPredictionRequest) -> BatchPredictionResponse:
     responses = _predict(request.items)
     _log(request.items, responses)

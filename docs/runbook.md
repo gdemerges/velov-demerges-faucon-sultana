@@ -16,6 +16,7 @@
 ## 2. Démarrer / arrêter
 ```bash
 cp .env.example .env                      # une seule fois ; POSTGRES_PASSWORD à changer, jamais dans git
+echo "API_KEY=$(openssl rand -hex 32)" >> .env   # TP8 : sans clé, l'API refuse de démarrer (section 11)
 docker compose up -d --build --wait       # démarrer API + base (attend les healthchecks)
 docker compose stop                       # arrêter sans rien perdre (le volume pgdata reste)
 docker compose restart api                # redémarrer un seul service
@@ -46,6 +47,7 @@ curl -s -m 3 http://$VM:8000/ready                                            # 
 | Le process répond | `curl -s --cacert certs/velov.crt https://<hôte>/health` | `{"status":"ok"}` |
 | Le modèle est chargé | `curl -s --cacert certs/velov.crt https://<hôte>/ready` | HTTP 200 + version |
 | Quel modèle tourne | `curl -s --cacert certs/velov.crt https://<hôte>/v1/model` | version, `registry.version`, métriques, données |
+| Une prédiction exige la clé (EX-24) | `curl -s --cacert certs/velov.crt -o /dev/null -w "%{http_code}\n" -X POST https://<hôte>/v1/predict -H 'content-type: application/json' -d "$BODY"` (`BODY` : README, section TP8), puis la même avec `-H "X-API-Key: $API_KEY"` | `401`, puis `200` |
 | Prometheus lit l'API | `http://<hôte>:9090/targets` | `velov-api` UP |
 | Alertes | `http://<hôte>:9090/alerts` | toutes `inactive` en temps normal |
 | Tableau de bord | `https://<hôte>/grafana/` (dossier Velov, « Vélo'v · API ») | débit, 5xx, SLI, modèle servi |
@@ -61,6 +63,9 @@ curl -s -m 3 http://$VM:8000/ready                                            # 
 | Le conteneur redémarre en boucle | `.env` absent (`POSTGRES_PASSWORD` requis), port 8000 déjà pris | `docker compose ps -a`, `docker compose logs api` | créer `.env` ; `API_PORT=8001 docker compose up -d` |
 | Prédictions non journalisées | base indisponible ou `DATABASE_URL` erronée | `docker compose logs api \| grep -i "base de données"` ; `docker compose ps db` | `docker compose up -d db`, puis `docker compose restart api` |
 | Latence élevée | file d'attente (débit proche de la capacité) ou CPU bridé | section 8 : comparer `X-Process-Time-Ms` à la latence client ; `docker stats --no-stream` | section 8, « près du plafond » |
+| L'API ne démarre pas, `RuntimeError: API_KEY absente ou trop courte` dans les logs | `API_KEY` absente de `.env` (VM) ou secret non injecté (Fargate) | `grep -c ^API_KEY= .env` ; Fargate : `describe-task-definition`, champ `secrets` | section 11, « Mettre une clé en place » |
+| `401` en masse côté client | client sans clé, ou clé changée sans prévenir les clients (rotation) | `docker compose logs proxy \| grep '" 401 '` : quelles adresses ? | donner la clé courante au client par un canal sûr ; si personne n'attend ces appels : tentative d'accès, section 11 |
+| `429` côté client | plus de `RATE_LIMIT_PER_MINUTE` appels par minute avec la même clé (1 200 par défaut) | en-tête `Retry-After` de la réponse ; débit dans Grafana | client légitime : `/v1/predict/batch` (1 000 lignes par appel) ; test de charge : `RATE_LIMIT_PER_MINUTE=0` le temps de la mesure |
 | `422` en masse côté client | client hors contrat (timestamp sans fuseau, champ inconnu, vélos > capacité) | corps de la réponse (`detail`) | corriger le client : ce n'est pas une panne de l'API (EX-01) |
 
 ## 5. Déployer une nouvelle version du modèle
@@ -275,3 +280,34 @@ ajoute une ligne à `logs/monitor.log`.
 
 Vérifié le 20/11 : semaine « déménagement » rejouée, le script sort en code 1, et l'alerte (7 stations) se retrouve
 dans `logs/monitor.log` et dans `journalctl`.
+
+## 11. Clé d'API divulguée (TP8, EX-23, EX-24)
+
+La clé protège `/v1/predict` et `/v1/predict/batch` ([ADR-0007](adr/0007-securite.md)). Une seule clé est valide à la
+fois : la changer coupe tous les clients qui ont l'ancienne, ce qui est le but en cas de fuite.
+
+| Étape | VM | Cloud (Fargate) |
+|---|---|---|
+| **Symptôme** | la clé apparaît là où elle ne devrait pas (commit, capture, message Teams, journal) ; alerte du job `secrets` (gitleaks) ; pic de `/v1/predict` en 200 depuis une adresse inconnue | idem, et `GetSecretValue` inattendu dans CloudTrail |
+| **Diagnostic** (5 min) | `docker compose logs proxy \| grep 'POST /v1/predict' \| awk '{print $1}' \| sort \| uniq -c` : qui appelle ? ; `git log -S "<début de la clé>" --all` : depuis quand dans l'historique ? | `aws cloudtrail lookup-events --lookup-attributes AttributeKey=EventName,AttributeValue=GetSecretValue --max-results 20` : qui a lu le secret ? |
+| **Action** : nouvelle clé, ancienne refusée | `sed -i "s/^API_KEY=.*/API_KEY=$(openssl rand -hex 32)/" .env`, puis `docker compose up -d --no-build --wait api` (recrée le conteneur avec la nouvelle variable ; `restart` ne relit pas `.env`) | `aws secretsmanager put-secret-value --secret-id velov/$B/api-key --secret-string "$(openssl rand -hex 32)"`, puis `aws ecs update-service --cluster velov-$B --service api --force-new-deployment` (la valeur n'est lue qu'au démarrage d'une tâche) ; attendre `aws ecs wait services-stable` |
+| **Prévenir les clients** | nouvelle clé transmise par un canal sûr (gestionnaire de mots de passe de l'équipe), jamais par Teams ni par courriel | idem |
+| **Vérification** | depuis le poste, par le proxy : ancienne clé → `401`, nouvelle → `200` (section 3) | sur l'IP de la tâche (`./scripts/task_ip.sh`) : ancienne → `401`, nouvelle → `200` ; `./scripts/securiser_aws.sh preuves` |
+| **Nettoyer** | si la clé est dans l'historique git : elle est déjà révoquée, c'est l'essentiel ; réécrire l'historique (`git filter-repo`) seulement si le dépôt est public, et noter l'incident ici | idem |
+| **Escalade** | accès anormaux avant la révocation : prévenir l'enseignant (responsable du service) et conserver les journaux du proxy (`docker compose logs proxy > incident-<date>.log`) | idem, plus les événements CloudTrail |
+
+**Mettre une clé en place** (premier déploiement) :
+- sur la VM : `echo "API_KEY=$(openssl rand -hex 32)" >> .env`, puis `./scripts/release.sh` ;
+- dans le cloud : `./scripts/securiser_aws.sh cle`. Le script crée le secret, autorise le rôle d'exécution à le lire,
+  puis enregistre une nouvelle révision de la tâche.
+
+Pour lire la clé courante, la mettre dans une variable du terminal, jamais dans un fichier :
+- VM : `export API_KEY=$(grep ^API_KEY= .env | cut -d= -f2-)` ;
+- cloud : `export API_KEY=$(aws secretsmanager get-secret-value --secret-id velov/$B/api-key --query SecretString --output text)`.
+
+**Durée de la rotation** (Should, à mesurer) : temps entre la décision et le moment où l'ancienne clé est refusée
+partout, VM comprise. Mesure : `date +%T` avant la première commande, puis boucle
+`until [ "$(curl -s -o /dev/null -w '%{http_code}' ... -H "X-API-Key: $ANCIENNE")" = 401 ]; do sleep 1; done; date +%T`,
+sur la VM et sur la tâche. Ordre de grandeur attendu : quelques secondes sur la VM, 2 à 5 minutes sur Fargate
+(démarrage d'une tâche, puis arrêt de l'ancienne). **Mesuré : à compléter (VM : … s, Fargate : … min).**
+

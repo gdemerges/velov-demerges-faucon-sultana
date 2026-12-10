@@ -83,14 +83,14 @@ def test_unknown_station_does_not_crash(client, valid_payload):
 # --- EX-02 : sans modèle, le process vit (/health) mais n'est pas prêt (/ready, /v1/model, /v1/predict) ---
 
 
-def test_without_model_health_ok_but_not_ready(tmp_path, monkeypatch, valid_payload):
+def test_without_model_health_ok_but_not_ready(tmp_path, monkeypatch, valid_payload, api_key):
     from fastapi.testclient import TestClient
 
     from velov.api.main import app
 
     monkeypatch.setenv("MODEL_DIR", str(tmp_path))  # dossier vide
     monkeypatch.delenv("DATABASE_URL", raising=False)
-    with TestClient(app) as c:
+    with TestClient(app, headers={"X-API-Key": api_key}) as c:
         assert c.get("/health").status_code == 200
         assert c.get("/ready").status_code == 503
         assert c.get("/v1/model").status_code == 503

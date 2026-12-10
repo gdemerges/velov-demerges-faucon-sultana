@@ -24,6 +24,8 @@ filterwarnings = [
     # Dépendances internes d'evidently (velov.monitor) et de mlflow, hors de notre code.
     "ignore::DeprecationWarning:evidently.*",
     "ignore:numpy.core is deprecated:DeprecationWarning",
+    # opentelemetry-api >= 1.46 (dépendance de fastapi, mlflow et dbt, non épinglée) : fastapi importe encore _logs.
+    "ignore:The opentelemetry._logs module is deprecated:DeprecationWarning",
     "ignore::DeprecationWarning:litestar.*",
     "ignore:Call to deprecated function 'Dependency'",
     "ignore:Use of deprecated class 'DependencyKwarg'",

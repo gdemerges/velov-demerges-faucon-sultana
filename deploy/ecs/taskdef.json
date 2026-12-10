@@ -17,6 +17,7 @@
         { "name": "MODEL_URI", "value": "s3://velov-models-${B}/models/v${MODEL_VERSION}" },
         { "name": "AWS_REGION", "value": "${AWS_REGION}" }
       ],
+      "secrets": [{ "name": "API_KEY", "valueFrom": "${SECRET_ARN}" }],
       "healthCheck": {
         "command": [
           "CMD",

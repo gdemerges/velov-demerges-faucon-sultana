@@ -8,7 +8,7 @@ fichier commité (il ne doit contenir ni identifiant de compte ni clé).
 | `env.sh.example` | variables du binôme, à copier en `deploy/env.sh` (ignoré par git) |
 | `ecs/trust.json` | qui peut endosser les rôles : le service `ecs-tasks.amazonaws.com` |
 | `ecs/task-policy.json` | rôle de tâche : lire `models/` dans votre bucket, rien d'autre |
-| `ecs/taskdef.json` | définition de tâche Fargate : 0,5 vCPU / 1 Go, deux rôles, `MODEL_URI`, journaux |
+| `ecs/taskdef.json` | définition de tâche Fargate : 0,5 vCPU / 1 Go, deux rôles, `MODEL_URI`, journaux ; TP8 : `API_KEY` depuis `${SECRET_ARN}` |
 | `ecs/secret-policy.json` | TP8 : rôle d'exécution, lecture des secrets `velov/<B>/*` |
 | `s3/bucket-policy.json` | TP8 : refuse tout accès au bucket hors TLS |
 | `ecs/taskdef-arm64.json` | TP7 Should : même tâche sur Graviton (`ARM64`), image `${IMG_ARM64}` |
@@ -53,5 +53,7 @@ Reporter `MODEL_VERSION` dans `deploy/env.sh`.
 ## Fin de séance et teardown
 
 - Fin du TP7 : `aws ecs update-service --cluster velov-$B --service api --desired-count 0`.
-- Fin du TP8 : `./scripts/teardown.sh --dry-run`, relire, puis `./scripts/teardown.sh`.
+- TP8, avant le teardown : `./scripts/securiser_aws.sh cle` puis `bucket` (secret, rôle prouvé, bucket verrouillé).
+- Fin du TP8 : `./scripts/teardown.sh --dry-run`, relire, puis `./scripts/teardown.sh` ; il finit par la vérification
+  par les tags (`--check` pour la relancer seule) et l'écrit dans `docs/teardown.md`.
 - `./scripts/task_ip.sh` donne l'IP publique de la tâche en cours.

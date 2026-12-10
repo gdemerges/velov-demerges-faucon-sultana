@@ -15,7 +15,8 @@ Scénarios (injectés par l'intervenant, ou par vous pour tester le monitoring) 
     demenagement  à partir du 3e jour, les stations de bureaux (2, 5, 8...) se
                   comportent comme des stations résidentielles
 
-Usage :
+Usage (la clé d'API du TP8 dans l'environnement, envoyée dans X-API-Key) :
+    export API_KEY=...        # sur la VM : set -a; . ./.env; set +a
     python -m velov.replay --url https://192.168.1.2xx --cacert certs/velov.crt
     python -m velov.replay --url http://127.0.0.1:8000 --scenario froid
 """
@@ -23,6 +24,7 @@ Usage :
 from __future__ import annotations
 
 import argparse
+import os
 import time
 from pathlib import Path
 
@@ -76,7 +78,9 @@ def shift_to_this_week(df: pd.DataFrame) -> pd.DataFrame:
 
 def replay(df: pd.DataFrame, url: str, verify: str | bool, pause: float) -> tuple[int, int]:
     sent, errors = 0, 0
-    with httpx.Client(base_url=url, verify=verify, timeout=10) as client:
+    # Clé d'API (TP8) lue dans l'environnement, jamais en argument : elle finirait dans l'historique du shell.
+    headers = {"X-API-Key": os.environ["API_KEY"]} if os.getenv("API_KEY") else {}
+    with httpx.Client(base_url=url, verify=verify, timeout=10, headers=headers) as client:
         for ts, hour in df.groupby("timestamp", sort=True):
             items = hour[RAW_COLUMNS].assign(timestamp=ts.isoformat()).to_dict(orient="records")
             for item in items:

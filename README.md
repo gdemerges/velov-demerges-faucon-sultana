@@ -33,6 +33,7 @@ python -m velov.data                 # génère data/velov_history.csv (simulate
 python -m velov.train                # entraîne, exporte models/model.onnx (servi) + model.joblib + metadata.json
 python -m velov.train --mlflow       # idem + journalisation MLflow (puis : mlflow ui)
 pytest                               # tests
+export API_KEY=$(openssl rand -hex 32)  # TP8 : sans clé d'API, l'API refuse de démarrer (PowerShell : $env:API_KEY=...)
 uvicorn velov.api.main:app --reload  # API sur http://127.0.0.1:8000/docs (--reload : en dev uniquement)
 ```
 
@@ -40,10 +41,13 @@ Exemple d'appel :
 
 ```bash
 curl -X POST http://127.0.0.1:8000/v1/predict \
-  -H "Content-Type: application/json" \
+  -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" \
   -d '{"station_id": 3, "timestamp": "2026-10-06T08:00:00+02:00", "capacity": 20,
        "bikes_available": 12, "temperature": 14.5, "is_raining": false}'
 ```
+
+Sans en-tête `X-API-Key`, ou avec une mauvaise clé, l'API répond 401 ; `/health`, `/ready` et `/v1/model` restent
+sans clé ([ADR-0007](docs/adr/0007-securite.md)).
 
 Le `timestamp` doit porter un fuseau (`+02:00`, `Z`...) : sans fuseau, l'API répond 422.
 Les instants sont renvoyés et journalisés en UTC (`"target_timestamp": "2026-10-06T07:00:00Z"`).
@@ -549,6 +553,80 @@ Vérifications :
 - les journaux CloudWatch ;
 - `runningCount` à 0 en fin de séance.
 
+## Sécuriser, puis tout éteindre (TP8)
+
+IA déclarée. Départ : tag `tp7`. Décisions dans l'[ADR-0007](docs/adr/0007-securite.md) (numéro 0007 : 0004 était
+pris), exigences EX-23 à EX-25 dans [docs/exigences.md](docs/exigences.md).
+
+| Étape | Ce qui est fait | Preuve |
+|---|---|---|
+| 1. Aucun secret dans le dépôt ni l'image | job CI `secrets` : gitleaks 8.30.1 (binaire vérifié par SHA-256) sur tout l'historique ; job `image` : `docker history --no-trunc` et `docker inspect` sans `key\|secret\|password\|token` ; `.env` ignoré, `.env.example` commité sans valeur | CI au vert sur `tp8` ; `git ls-files \| grep -E "\.env$\|\.pem$\|\.key$"` ne renvoie rien |
+| 2. L'API refuse les inconnus | `src/velov/api/security.py` : en-tête `X-API-Key`, comparaison à temps constant ; démarrage refusé sans `API_KEY` (pas de valeur par défaut) ; routes métier protégées, sondes et `/v1/model` publiques | `tests/test_security.py` (401, 401, 200 ; démarrage refusé) ; job CI `image` : 401, 401, 200 sur l'image construite ; VM par le proxy : à faire en séance |
+| 3. La clé dans Secrets Manager | `deploy/ecs/taskdef.json` (et `-arm64`) : `"secrets": [{"name": "API_KEY", "valueFrom": "${SECRET_ARN}"}]` ; politique `lire-cle-api` sur le rôle d'exécution | `./scripts/securiser_aws.sh cle` → [docs/preuves_tp8.md](docs/preuves_tp8.md) |
+| 4. Rôle prouvé, bucket verrouillé | simulateur IAM sur `velov-task-<B>` ; blocage d'accès public, versioning, politique `aws:SecureTransport` | `./scripts/securiser_aws.sh bucket` → [docs/preuves_tp8.md](docs/preuves_tp8.md) (attendu : allowed, implicitDeny, implicitDeny ; `s3 ls` en HTTP refusé) |
+| 5. Écrire ce qu'on a décidé | [ADR-0007](docs/adr/0007-securite.md), [runbook section 11](docs/runbook.md) (clé divulguée, VM et cloud), [model card section 6](docs/model_card.md) (données personnelles), EX-23 à EX-25 | ces fichiers |
+| Teardown | `./scripts/teardown.sh --dry-run`, puis `./scripts/teardown.sh` : suppression dans l'ordre, puis vérification par les tags | [docs/teardown.md](docs/teardown.md) (deux listes vides) et `docs/teardown.png` (Tag Editor) |
+
+**Sur la VM** (étape 2). `compose.yaml` exige `API_KEY` : sans elle dans `.env`, **toute** commande `docker compose`
+échoue, collecteur et monitoring compris. Il faut donc l'ajouter avant tout le reste.
+
+```bash
+git pull && echo "API_KEY=$(openssl rand -hex 32)" >> .env && ./scripts/release.sh
+export API_KEY=$(grep ^API_KEY= .env | cut -d= -f2-)      # sur le poste : la même valeur, par un canal sûr
+BODY='{"station_id":2,"timestamp":"2026-10-06T08:00:00+02:00","capacity":20,"bikes_available":12,"temperature":14.5,"is_raining":false}'
+for k in "" mauvaise-cle "$API_KEY"; do
+  curl -s --cacert certs/velov.crt -o /dev/null -w "%{http_code}\n" -X POST https://$VM/v1/predict \
+    -H 'content-type: application/json' -H "X-API-Key: $k" -d "$BODY"
+done                                                       # 401, 401, 200
+```
+
+**Dans le cloud** (étapes 3 et 4, puis teardown), depuis un poste qui a la CLI AWS :
+
+```bash
+. deploy/env.sh
+./scripts/securiser_aws.sh cle       # secret, politique du rôle d'exécution, révision, 401 / 401 / 200 sur la tâche
+./scripts/securiser_aws.sh bucket    # simulateur, blocage public, versioning, politique TLS, s3 ls en HTTP refusé
+# montrer à l'enseignant AVANT le teardown
+./scripts/teardown.sh --dry-run && ./scripts/teardown.sh   # puis --check si l'index de tags traîne
+```
+
+**Should et Stretch** :
+
+| Niveau | Quoi | Résultat |
+|---|---|---|
+| Should | Rotation de la clé, chronométrée | procédure et mesure dans le [runbook, section 11](docs/runbook.md) ; durée réelle à mesurer en séance |
+| Should | pip-audit en CI | job `dependances` : `pip-audit` sur `requirements.txt` (les dépendances de l'image) |
+| Should | Audit d'une sécurisation écrite par une IA | non fait : pas de fichier fourni (`exercices/s8_audit/`) |
+| Stretch | Limite de débit par clé | 1 200 req/min par clé (capacité d'une tâche sous le SLO), 429 + `Retry-After` au-delà ; testé (`tests/test_security.py`) ; `RATE_LIMIT_PER_MINUTE=0` pour un test de charge |
+| Stretch | Trivy | non fait |
+| Stretch | Empreinte du modèle au démarrage | déjà en place depuis S1 contre `metadata.json` (`/ready` en 503 si elle diffère) ; la comparaison au registre MLflow n'est pas faite (model card, section 6) |
+
+Clients adaptés : `loadtest/locustfile.py` et `velov.replay` envoient `X-API-Key` (lue dans `API_KEY`, jamais en
+argument de commande).
+
+IA déclarée (TP8) : Claude Code (Opus 5.5) a lu l'énoncé et écrit les fichiers suivants :
+- `security.py` et ses tests ;
+- les changements de la CI, du compose et des clients (Locust, `velov.replay`) ;
+- `scripts/securiser_aws.sh` et la vérification par les tags de `teardown.sh` ;
+- l'ADR-0007, la section 11 du runbook, la section 6 de la model card et EX-23 à EX-25.
+
+Vérifié ici :
+- `pytest` : 116 tests au vert, dont 26 dans `test_security.py` ;
+- `ruff check` et `ruff format --check` ;
+- `pip-audit -r requirements.txt` : aucune vulnérabilité connue ;
+- `docker compose config` refuse de s'exécuter sans `API_KEY` ;
+- `deploy/*.json` sont du JSON valide, sans identifiant de compte.
+
+`pyproject.toml` ignore nommément l'avertissement d'`opentelemetry._logs` : opentelemetry-api 1.46, non épinglée, le
+déclenche à l'import de fastapi. Sans ce filtre, `pytest` échouait déjà sur `tp7`.
+
+Ces étapes restent à faire en séance par le trinôme, sur la VM et le compte AWS
+(la CLI AWS n'était pas installée sur le poste utilisé) :
+- l'étape 2 sur la VM ;
+- les étapes 3 et 4 ;
+- la mesure de rotation ;
+- le teardown et sa capture.
+
 ## Audits des exercices en mode « IA imposée »
 
 Faits par l'assistant (Claude Code) avec l'accord du trinôme. Chaque défaut est vérifié par une mesure ou une
@@ -586,6 +664,7 @@ src/velov/
   replay.py        rejoue une semaine contre l'API (S6, fourni) ; monitor.py : dérive et erreur réelle (S6)
   api/main.py      FastAPI : /health, /ready, /v1/model, /v1/predict, /metrics (S6)
   api/schemas.py   contrat d'entrée / sortie (Pydantic)
+  api/security.py  clé d'API (X-API-Key) et limite de débit par clé (TP8)
 dbt/               modèles silver et gold, contrat, tests de qualité
 .github/workflows/ ci.yml : lint, tests, secrets, données, image (S4)
 compose.mlflow.yaml, docker/   serveur MLflow (S4)

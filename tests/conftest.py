@@ -10,6 +10,20 @@ from fastapi.testclient import TestClient
 from velov.data import simulate
 from velov.train import train
 
+# Valeur de test, pas un secret : lisible exprès, et jamais acceptée ailleurs que dans pytest.
+TEST_API_KEY = "cle-de-test-pour-pytest"
+
+
+@pytest.fixture(autouse=True)
+def api_key(monkeypatch) -> str:
+    """Toute API démarrée dans les tests a une clé (sans elle, le lifespan refuse de démarrer)."""
+    from velov.api.security import LIMITER
+
+    monkeypatch.setenv("API_KEY", TEST_API_KEY)
+    monkeypatch.delenv("RATE_LIMIT_PER_MINUTE", raising=False)
+    LIMITER.reset()  # le compteur vit dans le process : un test ne doit pas hériter des appels du précédent
+    return TEST_API_KEY
+
 
 @pytest.fixture(scope="session")
 def model_dir(tmp_path_factory) -> Path:
@@ -27,7 +41,8 @@ def client(model_dir, monkeypatch):
     monkeypatch.delenv("DATABASE_URL", raising=False)
     from velov.api.main import app
 
-    with TestClient(app) as c:  # le "with" déclenche le lifespan (chargement du modèle)
+    # Le "with" déclenche le lifespan (chargement du modèle) ; la clé est envoyée par défaut.
+    with TestClient(app, headers={"X-API-Key": TEST_API_KEY}) as c:
         yield c
 
 

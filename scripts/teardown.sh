@@ -3,7 +3,8 @@
 #
 #   . deploy/env.sh
 #   ./scripts/teardown.sh --dry-run     # affiche les commandes, ne supprime rien
-#   ./scripts/teardown.sh               # supprime, puis liste ce qui porte encore Owner=$B
+#   ./scripts/teardown.sh               # supprime, puis vérifie par les tags (docs/teardown.md)
+#   ./scripts/teardown.sh --check       # la vérification seule, à relancer si l'index de tags traîne
 #
 # Ordre : ce qui consomme (service, tâches) avant ce dont il dépend (rôles, groupe de sécurité).
 # Une ressource déjà absente n'arrête pas le script : il est rejouable autant de fois que nécessaire.
@@ -25,6 +26,42 @@ run() {
     "$@" >/dev/null || { echo "  (échec ou déjà supprimé)"; FAILED=1; }
   fi
 }
+
+# Vérifier par les tags, pas de mémoire (TP8 · 11) : deux listes vides, consignées dans docs/teardown.md.
+# L'index de tags peut garder une ressource supprimée quelques minutes : relancer `--check` avant de conclure.
+check() {
+  local tagged roles
+  tagged=$(aws resourcegroupstaggingapi get-resources --region "$AWS_REGION" \
+    --tag-filters Key=Project,Values=velov "Key=Owner,Values=$B" \
+    --query 'ResourceTagMappingList[].ResourceARN' --output json)
+  # Les rôles IAM sont mondiaux : l'API de tags régionale ne les voit pas.
+  roles=$(aws iam list-roles --query "Roles[?starts_with(RoleName, 'velov-')].RoleName" --output json)
+  {
+    echo "# Preuve du teardown (binôme $B, $AWS_REGION)"
+    echo
+    echo "Vérifié le $(date -u '+%Y-%m-%d à %H:%M UTC') par \`scripts/teardown.sh\`. Capture de la console Tag Editor"
+    echo "(filtre Project=velov, Owner=$B) : [teardown.png](teardown.png)."
+    echo
+    echo '```'
+    echo "\$ aws resourcegroupstaggingapi get-resources --region $AWS_REGION --tag-filters Key=Project,Values=velov Key=Owner,Values=$B --query 'ResourceTagMappingList[].ResourceARN'"
+    echo "$tagged"
+    echo "\$ aws iam list-roles --query \"Roles[?starts_with(RoleName, 'velov-')].RoleName\""
+    echo "$roles"
+    echo '```'
+  } | tee docs/teardown.md
+  if [[ "$(tr -d ' \n' <<<"$tagged")" == "[]" && "$(tr -d ' \n' <<<"$roles")" == "[]" ]]; then
+    echo "== Deux listes vides : teardown vérifié. Commiter docs/teardown.md et la capture docs/teardown.png."
+  else
+    echo "== Il reste des ressources : relancer dans quelques minutes, ou les supprimer à la main (console)." >&2
+    FAILED=1
+  fi
+  echo "Vérifier aussi : console Billing (coûts du jour) et IPv4 publiques (EC2 > Network interfaces)."
+}
+if [[ "${1:-}" == "--check" ]]; then
+  cd "$(dirname "$0")/.."
+  check
+  exit $FAILED
+fi
 
 echo "== Teardown du binôme $B dans $AWS_REGION (compte $(aws sts get-caller-identity --query Account --output text))"
 
@@ -107,8 +144,6 @@ if ((DRY)); then
   exit 0
 fi
 
-echo "== Ce qui porte encore le tag Owner=$B (l'index de tags peut garder une ressource supprimée quelques minutes)"
-aws resourcegroupstaggingapi get-resources --tag-filters "Key=Owner,Values=$B" \
-  --query 'ResourceTagMappingList[].ResourceARN' --output text | tr '\t' '\n'
-echo "Vérifier aussi : console Billing (coûts du jour) et IPv4 publiques (EC2 > Network interfaces)."
+cd "$(dirname "$0")/.."
+check
 exit $FAILED

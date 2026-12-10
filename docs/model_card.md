@@ -60,9 +60,28 @@ Mesurée par `velov.promote` sur la fenêtre la plus récente (2026-10-04 21:00 
   le simulateur ne modélise ni fériés ni vacances et toute la fenêtre de test tombe pendant les vacances d'été.
   L'effet se mesurera sur la table gold réelle (rentrée de septembre, Toussaint, Noël).
 
-## 6. Risques et limites
+## 6. Risques, limites et données
 - Dérive attendue : saison (température), travaux, nouvelles stations ; mesurée en S6 (section 8)
-- Données personnelles : non (état agrégé des stations, aucune donnée d'usager)
+- **Données personnelles : aucune.** Le modèle et l'API ne voient que l'état agrégé de chaque station : vélos
+  disponibles, capacité, horodatage, et la météo de Lyon. Aucun identifiant d'abonné ni trajet n'entre dans le
+  pipeline. Les clients de l'API sont des services, pas des personnes. La table `predictions` journalise des
+  requêtes sans auteur : la clé d'API est partagée et n'est jamais enregistrée (ADR-0007).
+- **Ce qui changerait si les trajets des abonnés entraient dans le pipeline** (origine, destination, heure, identifiant
+  de carte) :
+  - ce seraient des données personnelles au sens du RGPD : un trajet domicile-travail régulier réidentifie une
+    personne, même pseudonymisée ;
+  - il faudrait une base légale et une finalité écrites, une durée de conservation, et une analyse d'impact (AIPD),
+    car il s'agit de localisation à grande échelle ;
+  - minimiser : agréger par station et par heure **avant** bronze, de sorte que le modèle n'ait jamais besoin du
+    trajet individuel ;
+  - le journal `predictions`, les exports MLflow et le bucket S3 entreraient dans le périmètre : chiffrement,
+    accès nominatifs, purge ;
+  - une clé d'API partagée ne suffirait plus : identité par client, journal des accès, TLS de bout en bout
+    (ADR-0007, « Ce qui ferait changer d'avis »).
+- **Altération du modèle** : l'API refuse un `model.onnx` dont l'empreinte SHA-256 diffère de `metadata.json`
+  (`/ready` en 503). Sur S3, le bucket est versionné, et le rôle de tâche ne peut que lire `models/*` (simulateur IAM,
+  TP8). Limite : l'empreinte est comparée au `metadata.json` déposé à côté du modèle, pas au registre MLflow. Qui peut
+  écrire les deux fichiers peut donc remplacer le modèle.
 
 ## 7. Exploitation
 - Latence cible : < 50 ms par prédiction (S5)
