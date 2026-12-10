@@ -42,8 +42,8 @@ produisent, ni avec quel délai ils détectent une dégradation.
   Résultat : fenêtre de 3 jours, 2 % de fausses alertes au lieu de 16 %, déménagement détecté en 54 h médianes ;
   **pas sous 48 h** avec un passage par jour.
 - Fait (10/12) : scénario conçu capteur bloqué (`--scenario capteur`) dans `velov.replay` et
-  `velov.backtest.SCENARIOS`, avec son test. Seuils calibrés 3 j : 58 % détectés en 48 h, 78 % en 7 jours (dont
-  3 alertes tardives qui relèvent du bruit, voir ADR-0005),
+  `velov.backtest.SCENARIOS`, avec son test. Seuils calibrés 3 j : 58 % détectés en 48 h, 73 % au total (une
+  alerte ne compte que si la panne est encore dans la fenêtre jugée, voir ADR-0005),
   délai médian 30 h ([résultats](backtest/resultats.md)).
 - Fait (10/12) : scénario conçu chantier (`--scenario chantier`, 5 stations voisines par l'identifiant, le
   simulateur n'ayant pas de coordonnées), avec son test. Seuils calibrés 3 j : 22 % détectés en 48 h, 100 % en

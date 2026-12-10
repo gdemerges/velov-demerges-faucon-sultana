@@ -46,10 +46,11 @@ Pourquoi ces nombres :
 - Seuils calibrés sur le simulateur (20 stations, 90 jours). Sur les vraies stations (459, collecte depuis le
   20/11), relancer `velov.backtest` quand quelques semaines seront disponibles : le bruit par station et le
   nombre de stations changent tous deux le seuil de la pire station.
-- Capteur bloqué (3 stations figées 24 h, ajouté le 10/12) : C le voit dans 58 % des cas en 48 h et 78 % en
-  7 jours, délai médian 30 h, presque toujours par le seuil par station (41 détections sur 43). Les alertes à
-  D + 102 h et au-delà (3 cas) arrivent quand la panne est déjà sortie de la fenêtre de 3 jours : ce ne sont pas
-  des détections de la panne, à compter comme du bruit. La cause des 12 débuts manqués n'est pas analysée.
+- Capteur bloqué (3 stations figées 24 h, ajouté le 10/12) : C le voit dans 58 % des cas en 48 h et 73 % au
+  total, délai médian 30 h, presque toujours par le seuil par station (38 détections sur 40). Une panne de 24 h
+  sort de la fenêtre de 3 jours après le passage de D + 78 h : le backtest ne compte plus les alertes au-delà
+  (3 alertes à D + 102 h et plus, comptées à tort avant le 10/12, relevaient du bruit). La cause des 15 débuts
+  manqués n'est pas analysée.
 - Chantier (capacité divisée par deux sur 5 stations voisines par l'identifiant, jusqu'à la fin, ajouté le
   10/12) : C le voit toujours en 7 jours, mais seulement dans 22 % des cas en 48 h, délai médian 54 h
   (52 détections sur 55 par le seuil par station). Même conclusion que le déménagement : une dégradation durable
