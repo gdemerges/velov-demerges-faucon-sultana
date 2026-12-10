@@ -9,7 +9,10 @@ TODO 9 [Should] : en ajouter d'autres, par exemple :
   - (Stretch) une station jamais vue à l'entraînement ne fait pas planter l'API
 """
 
+import json
 from datetime import UTC, datetime
+
+import pytest
 
 
 def test_predict_valid(client, valid_payload):
@@ -40,6 +43,28 @@ def test_predict_rejects_missing_field(client, valid_payload):
 def test_predict_rejects_naive_timestamp(client, valid_payload):
     r = client.post("/v1/predict", json={**valid_payload, "timestamp": "2026-10-06T08:00:00"})
     assert r.status_code == 422
+
+
+def _raw_payload(valid_payload: dict, temperature: str) -> str:
+    """Corps JSON écrit à la main : json.dumps refuse NaN en mode strict, un client hostile non."""
+    fields = {**valid_payload, "temperature": 0.0}
+    return json.dumps(fields).replace('"temperature": 0.0', f'"temperature": {temperature}')
+
+
+@pytest.mark.parametrize("temperature", ["NaN", "Infinity", "-Infinity"])
+def test_predict_rejects_non_finite_number_with_422(client, valid_payload, temperature):
+    """Correction du TP1, cas 5 : la 422 recopiait NaN, qu'une réponse JSON stricte ne sait pas écrire (500)."""
+    body = _raw_payload(valid_payload, temperature)
+    r = client.post("/v1/predict", content=body, headers={"content-type": "application/json"})
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["loc"] == ["body", "temperature"]
+
+
+def test_validation_error_does_not_echo_the_input(client, valid_payload):
+    r = client.post("/v1/predict", json={**valid_payload, "station_id": "<script>"})
+    assert r.status_code == 422
+    assert "<script>" not in r.text
+    assert set(r.json()["detail"][0]) == {"loc", "msg", "type"}
 
 
 # --- EX-03 : la version du modèle dans chaque réponse ; prédiction bornée à [0, capacity] ---

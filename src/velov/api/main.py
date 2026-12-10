@@ -35,6 +35,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from prometheus_client import Gauge
 from prometheus_fastapi_instrumentator import Instrumentator
 
@@ -112,6 +114,18 @@ async def add_process_time(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Process-Time-Ms"] = f"{(time.perf_counter() - start) * 1000:.2f}"
     return response
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """EX-01 : une entrée refusée donne une 422, jamais une 500.
+
+    Le gestionnaire par défaut recopie la valeur refusée (« input ») dans la réponse. Le parseur JSON de Python
+    accepte NaN et Infinity, que Pydantic refuse bien, mais qu'une réponse JSON stricte ne sait pas écrire :
+    la 422 elle-même plantait en 500 (correction du TP1, cas 5). On renvoie où et pourquoi, pas la valeur.
+    """
+    errors = [{"loc": list(e["loc"]), "msg": e["msg"], "type": e["type"]} for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": errors})
 
 
 @app.get("/health")
