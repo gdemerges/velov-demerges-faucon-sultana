@@ -31,8 +31,15 @@ fi
 summary=$(grep -Eo "PASS=[0-9]+ WARN=[0-9]+ ERROR=[0-9]+ SKIP=[0-9]+" logs/dbt_build.last.txt | tail -1)
 echo "$(date -u +%FT%TZ) $status en $(( $(date +%s) - start )) s ${summary}" >>"$LOG"
 ok=0; [ "$status" = OK ] && ok=1
-printf 'velov_dbt_build_success %s\nvelov_dbt_build_duration_seconds %s\nvelov_dbt_build_last_run_timestamp_seconds %s\n' \
-    "$ok" "$(( $(date +%s) - start ))" "$(date +%s)" \
+
+# Fraîcheur de bronze (sources.yml) : une collecte arrêtée ne fait pas échouer dbt build, elle se voit ici.
+# L'âge du dernier relevé part dans le Pushgateway ; l'alerte CollecteArretee le lit (seuil : 3 h).
+(cd dbt && ../.venv/bin/dbt source freshness --profiles-dir . >../logs/dbt_freshness.last.txt 2>&1)
+age=$(.venv/bin/python -c "import json; print(int(json.load(open('dbt/target/sources.json'))['results'][0]['max_loaded_at_time_ago_in_s']))" 2>/dev/null) \
+    || { age=-1; echo "$(date -u +%FT%TZ) AVERTISSEMENT fraîcheur illisible (détail : logs/dbt_freshness.last.txt)" >>"$LOG"; }
+
+printf 'velov_dbt_build_success %s\nvelov_dbt_build_duration_seconds %s\nvelov_dbt_build_last_run_timestamp_seconds %s\nvelov_bronze_age_seconds %s\n' \
+    "$ok" "$(( $(date +%s) - start ))" "$(date +%s)" "$age" \
     | curl -fsS --max-time 10 --data-binary @- http://127.0.0.1:9091/metrics/job/velov_dbt >/dev/null 2>&1 \
     || echo "$(date -u +%FT%TZ) AVERTISSEMENT Pushgateway injoignable : Prometheus ne voit pas ce passage" >>"$LOG"
 [ "$ok" = 1 ]
