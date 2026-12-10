@@ -16,3 +16,14 @@ models
 dbt
 scripts
 requirements-pipeline.txt
+
+# Jamais dans le contexte de build : secrets, certificats, mesures, exports (EX-06)
+certs
+secrets
+deploy/env.sh
+export
+reports
+results
+logs
+loadtest
+*.egg-info
