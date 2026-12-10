@@ -125,20 +125,7 @@ aussi les plus mal prédites (autour de 1,8 à 2,0), mais elles restent bien sou
   ratio global > **0,87**, pire station > **1,19** sur au moins **64** prédictions. Sur 55 passages quotidiens
   rejoués : 2 % de fausses alertes (16 % avec les seuils du TP6, 0,90 / 1,0 / 100 sur 7 jours), déménagement
   détecté dans 100 % des cas, en 54 h médianes (102 h au TP6).
-- Scénarios conçus, mêmes seuils (backtest, [résultats](backtest/resultats.md)) :
-
-  | Scénario | En 48 h | En 7 jours | Délai médian |
-  |---|---|---|---|
-  | Déménagement (fourni) | 14 % | 100 % | 54 h |
-  | Capteur bloqué : 3 stations figées 24 h | 58 % | 73 % | 30 h |
-  | Chantier : capacité divisée par deux sur 5 stations voisines | 22 % | 100 % | 54 h |
-
-  Le déménagement est vu par le ratio global (51 cas sur 55) ; le capteur et le chantier, qui ne touchent que
-  3 et 5 stations, par le seuil par station (38 sur 40 et 52 sur 55). Le capteur bloqué est le plus
-  vite repéré (la persistance devient parfaite sur une valeur figée, le modèle non), mais une panne de 24 h sort de
-  la fenêtre de 3 jours au bout de 78 h : passé ce délai, elle n'est plus détectable (27 % de pannes manquées).
-- Limite : avec un passage par jour, les dégradations durables (déménagement, chantier) sont vues au troisième
-  passage, rarement en moins de 48 h. Pour faire mieux, il faut un passage plus fréquent, pas d'autres seuils
-  (mesure en S8).
+- Limite : avec un passage par jour, seuls 14 % des déménagements sont vus en moins de 48 h. Pour faire mieux,
+  il faut un passage plus fréquent, pas d'autres seuils (mesure en S8).
 - On n'alerte pas sur la dérive : la semaine normale dérive déjà.
 

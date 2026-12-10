@@ -41,14 +41,8 @@ produisent, ni avec quel délai ils détectent une dégradation.
   `velov/monitor.py`, [ADR-0005](adr/0005-seuils-monitoring.md) ; crontab quotidienne, trace et alerte Discord.
   Résultat : fenêtre de 3 jours, 2 % de fausses alertes au lieu de 16 %, déménagement détecté en 54 h médianes ;
   **pas sous 48 h** avec un passage par jour.
-- Fait (10/12) : scénario conçu capteur bloqué (`--scenario capteur`) dans `velov.replay` et
-  `velov.backtest.SCENARIOS`, avec son test. Seuils calibrés 3 j : 58 % détectés en 48 h, 73 % au total (une
-  alerte ne compte que si la panne est encore dans la fenêtre jugée, voir ADR-0005),
-  délai médian 30 h ([résultats](backtest/resultats.md)).
-- Fait (10/12) : scénario conçu chantier (`--scenario chantier`, 5 stations voisines par l'identifiant, le
-  simulateur n'ayant pas de coordonnées), avec son test. Seuils calibrés 3 j : 22 % détectés en 48 h, 100 % en
-  7 jours, délai médian 54 h.
-- Reste : rejouer un scénario conçu sur la VM pour vérifier l'alerte ; mesure du délai réel en S8.
+- Reste : scénarios conçus (capteur bloqué, chantier) dans `velov.replay` et `velov.backtest.SCENARIOS`, avec
+  leurs tests ; mesure du délai réel en S8.
 
 ## Où ça tourne
 
@@ -63,18 +57,11 @@ produisent, ni avec quel délai ils détectent une dégradation.
 
 ## Qui fait quoi
 
-Répartition arrêtée le 10/12 :
+Répartition à confirmer en binôme avant l'entretien :
 
-- Demergès : backtest et calibration (étapes 1 et 2), ADR-0005 ; crontab quotidienne du monitor, rapport daté et
-  alerte Discord sur la VM ;
-- Faucon : scénarios conçus capteur bloqué et chantier dans `velov.replay` et `velov.backtest`, et leurs tests
-  (étape 3) ;
-- Sultana : résultats des scénarios dans la model card (section Monitoring) et diagnostic capteur / chantier dans
-  le runbook (section 10) ; à venir : rejeu d'un scénario conçu sur la VM et mesure du délai réel en S8 ;
-- ensemble : lecture des résultats avant l'entretien.
-
-L'étape 3 et la mise à jour de la model card et du runbook ont été écrites avec l'assistant (Claude Code) ;
-chaque chiffre repris dans la doc a été vérifié contre `docs/backtest/scenario_delays.csv`.
+- A : backtest et calibration (étapes 1 et 2), ADR-0005 ;
+- B : scénarios conçus dans `velov.replay` et leurs tests (étape 3), crontab et trace sur la VM ;
+- ensemble : lecture des résultats, section Monitoring de la model card, conduite à tenir dans le runbook.
 
 ## Si ça ne marche pas
 

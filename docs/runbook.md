@@ -142,21 +142,6 @@ Vérifier ensuite l'idempotence : `./scripts/check_idempotence.sh`.
 | `SKIP relation gold...` | un test silver est en échec en amont | gold garde sa dernière version valide ; traiter l'échec silver |
 | `train --from-gold` : `SchemaErrors` | table gold hors contrat | l'entraînement s'arrête volontairement (EX-12) ; lire le détail des violations |
 
-### Capteur bloqué
-
-Le test dbt `capteur_bloque` (avertissement, il ne bloque pas gold) liste les stations dont `bikes_available` est
-identique depuis au moins 12 relevés consécutifs et l'est encore au dernier relevé, hors station vide ou pleine.
-`scripts/dbt_build.sh` pousse leur nombre (`velov_capteurs_bloques`, -1 si le test n'a pas tourné) ; l'alerte
-`CapteurBloque` part sur Discord dès le build suivant.
-
-- Voir les stations : `cd dbt && dbt show --profiles-dir . --select capteur_bloque` (station, valeur figée, depuis
-  quand, nombre de relevés).
-- Conduite : vérifier que la source renvoie bien la même valeur au relevé suivant
-  (`python -m velov.ingest --source grandlyon` fait un relevé immédiat) ; si oui, ouvrir un ticket au gestionnaire et exclure la station de l'analyse des alertes du
-  monitor (section 10) ; ne pas réentraîner.
-- Seuil de 12 relevés choisi sur l'historique simulé (palier normal le plus long : 10 h). Sur les vraies stations,
-  si l'alerte se déclenche sur des stations calmes la nuit, relever le seuil dans `dbt/tests/capteur_bloque.sql`.
-
 ## 8. Performance et capacité (EX-16)
 
 - **SLO** : 95 % des `POST /v1/predict` sous **200 ms**, moins de **1 %** d'erreurs.
@@ -220,7 +205,6 @@ Règles : `docker/prometheus/alerts.yml`, vérifiées par
 | `MonitorAbsent` | aucun monitor ayant jugé le modèle depuis 26 h | `tail logs/monitor.log`, `crontab -l` | `logs/monitor.last.txt` ; `RIEN-À-JUGER` : l'API ne journalise plus (section 4) |
 | `DbtBuildEnEchec` | le dernier `dbt build` planifié a échoué | `logs/dbt_build.last.txt` | section 7, « `dbt build` échoue » |
 | `DbtBuildAbsent` | aucun `dbt build` depuis 3 h | `crontab -l`, `systemctl status cron` | relancer `scripts/dbt_build.sh` à la main |
-| `CapteurBloque` | au moins une station figée depuis 12 relevés (test dbt `capteur_bloque`) | `dbt show --select capteur_bloque` | section 7, « Capteur bloqué » |
 
 **Notifications Discord.** Prometheus envoie les alertes à Alertmanager (`docker/alertmanager/alertmanager.yml`),
 qui les regroupe et poste dans le salon Discord de l'équipe, avec un second message quand l'alerte retombe.
@@ -262,35 +246,8 @@ Code de sortie : 0 tout va bien, 1 alerte de performance, 2 rien à surveiller.
 |---|---|---|
 | Colonnes en dérive (score > 0,1), erreur stable | équipe data, dans la semaine | lire `reports/drift.html` : saisonnalité attendue (température) ou défaut de qualité (contrats S3) ? une note dans la model card ; **pas de réentraînement automatique** |
 | Ratio global modèle / persistance > 0,87 (fenêtre de 3 jours) | équipe data, sous 24 h | comparer à l'entraînement (0,71) ; réentraîner (`velov.retrain`), puis la règle de S4 décide (`velov.promote`) et un membre du binôme valide ; `release.sh` |
-| Une station nettement au-dessus de la persistance (ratio > 1,19, au moins 64 prédictions) | équipe data, sous 24 h | `reports/stations.csv` donne les stations ; la cause se lit dans la table `predictions` (requête ci-dessous). **Capteur bloqué** (une seule valeur de `bikes_available` pendant des heures) : exclure la station et ouvrir un ticket, ne pas réentraîner. **Capacité réduite** (`capacity` en baisse : chantier, bornes hors service) : ne pas réentraîner, la situation est temporaire et un modèle appris dessus serait faux à la fin des travaux ; noter stations et dates dans la model card, accepter l'alerte sur ces stations jusqu'à la fin des travaux, puis vérifier que leur ratio redescend. **Changement d'usage** (capteur et capacité normaux, stations d'un même profil, ex. bureaux) : réentraîner sur des données récentes |
+| Une station nettement au-dessus de la persistance (ratio > 1,19, au moins 64 prédictions) | équipe data, sous 24 h | `reports/stations.csv` : les stations en défaut partagent-elles un profil (bureaux, quartier) ? changement d'usage (déménagement) : réentraîner sur des données récentes ; capteur ou station en panne : exclure la station et ouvrir un ticket |
 | Code 2 (aucune prédiction) | astreinte | l'API ne journalise plus : section 4, « Prédictions non journalisées » |
-
-Distinguer les trois causes d'une alerte par station (remplacer `4,5,6` par les stations de `stations.csv`) :
-```bash
-docker compose exec -T db psql -U velov -d velov <<'SQL'
-with p as (
-  select distinct on (station_id, observed_at) station_id, observed_at, capacity, bikes_available
-  from predictions
-  where observed_at > now() - interval '3 days' and station_id in (4,5,6)
-  order by station_id, observed_at, created_at desc
-), paliers as (
-  select *, count(*) filter (where change) over (partition by station_id order by observed_at) as palier
-  from (select *, bikes_available is distinct from lag(bikes_available)
-                  over (partition by station_id order by observed_at) as change from p) x
-)
-select station_id, min(capacity) as cap_min, max(capacity) as cap_max, max(n) as plus_long_palier_h
-from (select station_id, capacity, count(*) over (partition by station_id, palier) as n from paliers) t
-group by station_id order by station_id;
-SQL
-```
-- `cap_min < cap_max` : capacité réduite pendant la fenêtre (chantier, bornes hors service).
-- `plus_long_palier_h` au-delà de 12 h : capteur bloqué. Sur l'historique simulé, le plus long palier normal
-  est de 10 h ; sur les vraies stations, une station vide toute la nuit peut aussi rester à 0 : vérifier l'heure.
-- Ni l'un ni l'autre : changement d'usage.
-
-Requête testée le 10/12 sur un PostgreSQL local, table `predictions` remplie avec 3 jours d'historique simulé où
-capteur et chantier sont injectés : palier de 24 h sur une station figée, capacité 28 puis 14 sur une station en
-chantier, palier de 3 h sur une station normale. Pas encore lancée sur la base de la VM.
 
 Une dérive ne promeut jamais un modèle toute seule : la règle de S4 et un humain décident.
 
