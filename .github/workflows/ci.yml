@@ -140,7 +140,12 @@ jobs:
             -t "velov-api:ci-${GITHUB_SHA::7}" .
       - name: Aucun secret dans les couches de l'image (EX-23)
         run: |
-          if docker history --no-trunc "velov-api:ci-${GITHUB_SHA::7}" | grep -iE "key|secret|password|token"; then
+          # Nos couches seulement : celles de python:3.12-slim contiennent ENV GPG_KEY et gpg --recv-keys.
+          docker pull -q python:3.12-slim >/dev/null
+          base=$(docker history -q python:3.12-slim | wc -l)
+          total=$(docker history -q "velov-api:ci-${GITHUB_SHA::7}" | wc -l)
+          if docker history --no-trunc --format '{{.CreatedBy}}' "velov-api:ci-${GITHUB_SHA::7}" \
+            | head -n "$((total - base))" | grep -iE "key|secret|password|token"; then
             echo "une couche de l'image mentionne un secret" >&2; exit 1
           fi
           if docker inspect --format '{{json .Config.Env}}' "velov-api:ci-${GITHUB_SHA::7}" | grep -iE "API_KEY"; then
