@@ -1,0 +1,113 @@
+# Tests unitaires des alertes (EX-20) : chaque alerte se déclenche sur le symptôme, et pas en régime normal.
+#   docker run --rm -v "$PWD/docker/prometheus:/p" --entrypoint promtool prom/prometheus:v3.13.5 \
+#       test rules /p/alerts_test.yml
+# Séries en notation promtool : « 0+10x20 » = 0, 10, 20... sur 20 pas d'une minute (compteurs Prometheus).
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  # Régime normal : toutes les prédictions sous 200 ms, aucune 5xx, API joignable. Aucune alerte de l'API.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="velov-api"}'
+        values: "1x20"
+      - series: 'http_request_duration_seconds_bucket{handler="/v1/predict",le="0.2"}'
+        values: "0+10x20"
+      - series: 'http_request_duration_seconds_count{handler="/v1/predict"}'
+        values: "0+10x20"
+      - series: 'http_requests_total{handler="/v1/predict",status="2xx"}'
+        values: "0+10x20"
+    alert_rule_test:
+      - {eval_time: 15m, alertname: ApiInjoignable, exp_alerts: []}
+      - {eval_time: 15m, alertname: LatenceHorsSLO, exp_alerts: []}
+      - {eval_time: 15m, alertname: LatenceBudgetBrule, exp_alerts: []}
+      - {eval_time: 15m, alertname: Erreurs5xx, exp_alerts: []}
+
+  # L'API ne répond plus : l'alerte attend sa minute (for: 1m), puis se déclenche.
+  - interval: 1m
+    input_series:
+      - series: 'up{job="velov-api", instance="api:8000"}'
+        values: "0x5"
+    alert_rule_test:
+      - {eval_time: 30s, alertname: ApiInjoignable, exp_alerts: []}
+      - eval_time: 2m
+        alertname: ApiInjoignable
+        exp_alerts:
+          - exp_labels: {severity: page, job: velov-api, instance: "api:8000"}
+            exp_annotations:
+              summary: "Prometheus ne joint plus l'API depuis 1 min"
+              runbook: "docs/runbook.md, section 10 : ApiInjoignable"
+
+  # La moitié des prédictions au-delà de 200 ms : le SLI tombe à 50 %, le SLO (95 %) est menacé
+  # et le budget brûle 10 fois trop vite (facteur 6 dépassé sur 1 h et sur 5 min).
+  - interval: 1m
+    input_series:
+      - series: 'http_request_duration_seconds_bucket{handler="/v1/predict",le="0.2"}'
+        values: "0+5x20"
+      - series: 'http_request_duration_seconds_count{handler="/v1/predict"}'
+        values: "0+10x20"
+    alert_rule_test:
+      - {eval_time: 3m, alertname: LatenceHorsSLO, exp_alerts: []}
+      - eval_time: 15m
+        alertname: LatenceHorsSLO
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: "50% des /v1/predict sous 200 ms (SLO : 95 %)"
+              runbook: "docs/runbook.md, section 10 : LatenceHorsSLO"
+      - eval_time: 15m
+        alertname: LatenceBudgetBrule
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: "Budget de latence brûlé 6 fois trop vite (1 h et 5 min)"
+              runbook: "docs/runbook.md, section 10 : LatenceBudgetBrule"
+
+  # 10 % de 5xx sur /v1/predict, au-dessus du seuil de 1 % pendant plus de 5 min.
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{handler="/v1/predict",status="5xx"}'
+        values: "0+1x20"
+      - series: 'http_requests_total{handler="/v1/predict",status="2xx"}'
+        values: "0+9x20"
+    alert_rule_test:
+      - eval_time: 15m
+        alertname: Erreurs5xx
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: "10% de 5xx sur /v1/predict (seuil : 1 %)"
+              runbook: "docs/runbook.md, section 10 : Erreurs5xx"
+
+  # Le build dbt planifié a échoué : alerte immédiate (pas de for), gold garde sa dernière version.
+  - interval: 1m
+    input_series:
+      - series: 'velov_dbt_build_success{job="velov_dbt"}'
+        values: "0x5"
+      - series: 'velov_dbt_build_last_run_timestamp_seconds{job="velov_dbt"}'
+        values: "0x5"
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: DbtBuildEnEchec
+        exp_alerts:
+          - exp_labels: {severity: data, job: velov_dbt}
+            exp_annotations:
+              summary: "dbt build en échec : gold garde sa dernière version valide"
+              runbook: "docs/runbook.md, section 7 : logs/dbt_build.last.txt, puis « dbt build échoue »"
+
+  # Plus de relevé depuis 4 h : CollecteArretee ; à 1 h (un relevé sauté au plus), rien.
+  - interval: 1m
+    input_series:
+      - series: 'velov_bronze_age_seconds{job="velov_dbt"}'
+        values: "3600x5 14400x5"
+    alert_rule_test:
+      - {eval_time: 2m, alertname: CollecteArretee, exp_alerts: []}
+      - eval_time: 8m
+        alertname: CollecteArretee
+        exp_alerts:
+          - exp_labels: {severity: data, job: velov_dbt}
+            exp_annotations:
+              summary: "Dernier relevé bronze vieux de 4h 0m 0s : la collecte est arrêtée"
+              runbook: "docs/runbook.md, section 7 : La collecte s'est arrêtée"

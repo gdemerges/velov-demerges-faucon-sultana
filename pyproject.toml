@@ -15,6 +15,23 @@ where = ["src"]
 pythonpath = ["src"]
 testpaths = ["tests"]
 addopts = "-q"
+# Un avertissement est une erreur (correction du TP1, cas 3 : « ledescription= » passait inaperçu).
+# Seuls ceux des bibliothèques, qu'on ne peut pas corriger ici, sont ignorés, chacun nommément.
+filterwarnings = [
+    "error",
+    # skl2onnx 1.20 écrit des booléens là où onnx attend des entiers (protobuf figé, requirements.txt).
+    "ignore:Field onnx.AttributeProto.ints:DeprecationWarning",
+    # Dépendances internes d'evidently (velov.monitor) et de mlflow, hors de notre code.
+    "ignore::DeprecationWarning:evidently.*",
+    "ignore:numpy.core is deprecated:DeprecationWarning",
+    # opentelemetry-api >= 1.46 (dépendance de fastapi, mlflow et dbt, non épinglée) : fastapi importe encore _logs.
+    "ignore:The opentelemetry._logs module is deprecated:DeprecationWarning",
+    "ignore::DeprecationWarning:litestar.*",
+    "ignore:Call to deprecated function 'Dependency'",
+    "ignore:Use of deprecated class 'DependencyKwarg'",
+    "ignore:The ``noload`` loader strategy is deprecated",
+    "ignore:.*Any type hint is inferred as AnyType:UserWarning",
+]
 
 [tool.ruff]
 line-length = 120

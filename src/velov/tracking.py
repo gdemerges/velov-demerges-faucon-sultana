@@ -13,6 +13,7 @@ http://<ip-de-la-vm>:5000 sur le réseau de l'école). Module à part : train.py
 from __future__ import annotations
 
 import subprocess
+import warnings
 from pathlib import Path
 
 import mlflow
@@ -63,7 +64,11 @@ def log_training(
     """
     data = metadata["data"]
     metrics = {k: v for k, v in metadata["metrics"].items() if k.startswith("mae")}
+    # Signature en float64 pour les colonnes entières (heure, jour, capacité...) : MLflow refuse au service
+    # une valeur manquante dans une colonne déclarée entière (elle arrive en float). Le modèle, lui, reçoit
+    # déjà des float64 (onnx_feeds) : la signature décrit ce qu'il accepte vraiment.
     sample = frame[FEATURES].head(5)
+    sample = sample.astype({c: "float64" for c in sample.select_dtypes("integer").columns})
 
     mlflow.set_experiment(EXPERIMENT)
     with mlflow.start_run(run_name=f"v{metadata['model_version']}") as run:
@@ -83,7 +88,13 @@ def log_training(
         dataset = mlflow.data.from_pandas(
             frame[RAW_COLUMNS + [TARGET]], name=data["source"], digest=data["sha256"][:16], targets=TARGET
         )
-        mlflow.log_input(dataset, context="training")
+        with warnings.catch_warnings():
+            # Ce schéma ne sert qu'à tracer le jeu d'entraînement (EX-13), jamais à valider une entrée servie :
+            # l'avertissement sur les colonnes entières ne s'applique qu'à la signature, traitée plus haut.
+            warnings.filterwarnings(
+                "ignore", message=r"\s*Hint: Inferred schema contains integer", category=UserWarning
+            )
+            mlflow.log_input(dataset, context="training")
         model_info = mlflow.sklearn.log_model(
             pipeline,
             name="model",

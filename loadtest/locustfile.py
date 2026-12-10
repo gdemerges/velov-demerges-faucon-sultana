@@ -12,6 +12,8 @@ Interface web (courbes en direct) : même commande sans --headless, puis http://
 Pour une courbe de saturation complète : loadtest/paliers.sh, puis loadtest/summary.py.
 
 Variables d'environnement :
+    API_KEY          clé d'API envoyée dans X-API-Key (TP8) ; sans elle, on ne mesure que des 401.
+                     Côté API, RATE_LIMIT_PER_MINUTE=0 le temps de la mesure, sinon on mesure des 429.
     VELOV_STATIONS   nombre de stations tirées au hasard (défaut 20, comme l'historique simulé)
 """
 
@@ -47,9 +49,17 @@ def random_payload() -> dict:
     }
 
 
+API_KEY = os.getenv("API_KEY", "")
+if not API_KEY:
+    raise SystemExit("API_KEY absente : export API_KEY=... (la valeur du .env de la VM ou de Secrets Manager)")
+
+
 class AppUser(HttpUser):
     # Temps de réflexion entre deux requêtes d'un même usager.
     wait_time = between(0.5, 1.5)
+
+    def on_start(self) -> None:
+        self.client.headers["X-API-Key"] = API_KEY
 
     @task(10)
     def predict(self) -> None:

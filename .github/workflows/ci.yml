@@ -68,6 +68,24 @@ jobs:
       - name: gitleaks (EX-06)
         run: ./gitleaks git . --redact --verbose --exit-code 1
 
+  dependances:
+    name: dépendances (pip-audit, vulnérabilités connues de l'image)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: pip-audit sur requirements.txt (TP8, Should)
+        # Les dépendances de SERVING : ce qui part dans l'image et répond sur le réseau. Une vulnérabilité acceptée
+        # s'ajoute ici avec --ignore-vuln <ID> et sa raison en commentaire, jamais en retirant le job.
+        run: |
+          pip install pip-audit==2.10.1
+          pip-audit -r requirements.txt --progress-spinner off --desc on
+
   data:
     name: données (dbt build et contrat Pandera sur un bronze simulé)
     runs-on: ubuntu-24.04
@@ -109,6 +127,9 @@ jobs:
     needs: [tests, secrets]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      # Clé jetable du runner, générée à chaque job : ni dans le dépôt, ni dans l'image (TP8, EX-23).
+      API_KEY_FILE: /tmp/api_key
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -117,9 +138,28 @@ jobs:
         run: |
           docker build --build-arg VERSION=ci --build-arg GIT_COMMIT="${GITHUB_SHA::7}" \
             -t "velov-api:ci-${GITHUB_SHA::7}" .
+      - name: Aucun secret dans les couches de l'image (EX-23)
+        run: |
+          if docker history --no-trunc "velov-api:ci-${GITHUB_SHA::7}" | grep -iE "key|secret|password|token"; then
+            echo "une couche de l'image mentionne un secret" >&2; exit 1
+          fi
+          if docker inspect --format '{{json .Config.Env}}' "velov-api:ci-${GITHUB_SHA::7}" | grep -iE "API_KEY"; then
+            echo "API_KEY figée dans l'image" >&2; exit 1
+          fi
+      - name: Sans API_KEY, l'image refuse de démarrer (TP8)
+        run: |
+          # uvicorn sort avec le code 3 quand le lifespan échoue au démarrage ; 124 = toujours en vie après 60 s.
+          set +e
+          timeout 60 docker run --name nokey "velov-api:ci-${GITHUB_SHA::7}"
+          code=$?
+          set -e
+          docker rm -f nokey >/dev/null 2>&1 || true
+          echo "code de sortie sans API_KEY : $code"
+          test "$code" = 3
       - name: Démarrer et attendre /ready (EX-02)
         run: |
-          docker run -d --name api -p 8000:8000 "velov-api:ci-${GITHUB_SHA::7}"
+          openssl rand -hex 32 > "$API_KEY_FILE"
+          docker run -d --name api -p 8000:8000 -e API_KEY="$(cat "$API_KEY_FILE")" "velov-api:ci-${GITHUB_SHA::7}"
           for _ in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8000/ready; then echo; exit 0; fi
             sleep 2
@@ -131,3 +171,52 @@ jobs:
         run: |
           test "$(docker exec api id -u)" != "0"
           curl -fsS http://127.0.0.1:8000/v1/model
+      - name: Clé d'API exigée par l'image, 401 puis 200 (EX-24)
+        run: |
+          body='{"station_id":2,"timestamp":"2026-10-06T08:00:00+02:00","capacity":20,"bikes_available":12,"temperature":14.5,"is_raining":false}'
+          predict() { curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8000/v1/predict \
+            -H 'content-type: application/json' "$@" -d "$body"; }
+          no_key=$(predict); bad_key=$(predict -H 'X-API-Key: mauvaise-cle-de-ci'); good_key=$(predict -H "X-API-Key: $(cat "$API_KEY_FILE")")
+          echo "sans clé -> $no_key, mauvaise clé -> $bad_key, bonne clé -> $good_key"
+          test "$no_key" = 401 && test "$bad_key" = 401 && test "$good_key" = 200
+      - name: Entrée hostile refusée en 422 par l'image, jamais 500 (EX-01)
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8000/v1/predict \
+            -H 'content-type: application/json' -H "X-API-Key: $(cat "$API_KEY_FILE")" \
+            -d '{"station_id":2,"timestamp":"2026-10-06T08:00:00+02:00","capacity":20,"bikes_available":12,"temperature":NaN,"is_raining":false}')
+          echo "NaN -> $code"
+          test "$code" = 422
+
+  supervision:
+    name: supervision (règles Prometheus vérifiées et testées)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PROMETHEUS_IMAGE: prom/prometheus:v3.13.5  # même version que compose.monitoring.yaml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: promtool check config et rules (EX-20)
+        run: |
+          docker run --rm -v "$PWD/docker/prometheus:/etc/prometheus:ro" --entrypoint promtool \
+            "$PROMETHEUS_IMAGE" check config /etc/prometheus/prometheus.yml
+      - name: promtool test rules (chaque alerte se déclenche sur son symptôme, pas en régime normal)
+        run: |
+          docker run --rm -v "$PWD/docker/prometheus:/p:ro" --entrypoint promtool \
+            "$PROMETHEUS_IMAGE" test rules /p/alerts_test.yml
+      - name: nginx -t sur la conf du proxy (EX-19), avec un certificat jetable
+        run: |
+          mkdir -p /tmp/certs
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=ci" \
+            -keyout /tmp/certs/velov.key -out /tmp/certs/velov.crt 2>/dev/null
+          docker run --rm --add-host api:127.0.0.1 --add-host grafana:127.0.0.1 \
+            -v "$PWD/docker/nginx/velov.conf:/etc/nginx/conf.d/default.conf:ro" -v /tmp/certs:/etc/nginx/certs:ro \
+            nginx:1.30-alpine nginx -t
+      - name: JSON de deploy/ et du tableau Grafana lisibles, sans compte ni clé AWS (TP7)
+        run: |
+          for f in deploy/*/*.json docker/grafana/dashboards/*.json; do python -m json.tool "$f" >/dev/null; done
+          # Les gabarits portent ${ACCOUNT}, jamais l'identifiant à 12 chiffres ni une clé d'accès.
+          if grep -rnE '\b[0-9]{12}\b|AKIA[0-9A-Z]{16}' deploy/; then
+            echo "identifiant de compte ou clé AWS dans deploy/" >&2; exit 1
+          fi

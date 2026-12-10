@@ -7,13 +7,13 @@
   hors registre (`registry` vide dans `/v1/model`). Nouveauté : jours fériés et vacances scolaires (section 5)
 - Date d'entraînement : 2026-11-20 09:58 UTC, pendant le build de l'image (`MODEL_FROM=train`, ADR-0004) :
   simulateur 90 jours, seed 42, empreinte des données `4a861c99`, SHA-256 de l'artefact `e822e260`
-- Responsables (binôme) : Demerges / Faucon / Sultana
+- Responsables (trinôme) : Demerges / Faucon / Sultana
 - Emplacement de l'artefact : dans l'image `velov-api:0.2.0-6033a85` (reconstruite à l'identique depuis `0.2.0-d9be716`, même empreinte) (`/app/models/model.onnx` + `metadata.json`),
   copié pour le monitoring dans `~/velov-mlops/models/served/` (runbook, section 10)
 - Comparé au modèle précédent (0.1.0, image `velov-api:0.1.0-21a1b81`, toujours présente sur la VM pour un retour
   arrière) : MAE à l'entraînement 1,354 contre 1,339 ; semaine normale rejouée 1,350 contre 1,309 (ratio 0,74
   contre 0,72). Le 0.2.0 ne bat pas le 0.1.0 sur le simulateur : la règle de S4 ne l'aurait pas promu. Il est
-  servi par décision du binôme, pour mesurer l'effet du calendrier sur les données réelles.
+  servi par décision du trinôme, pour mesurer l'effet du calendrier sur les données réelles.
 - Historique : jusqu'au TP5, le modèle servi était la version 3 du registre MLflow (`@champion`, `model_version`
   0.3.0, run `71af0a0d`, commit `2a1bec7`). Le dépôt a été réinstallé sur la VM au TP6 et son registre est vide.
   Les sections 3 et 4 décrivent encore la v3 ; la section 8 (Monitoring) mesure le 0.1.0.
@@ -60,14 +60,33 @@ Mesurée par `velov.promote` sur la fenêtre la plus récente (2026-10-04 21:00 
   le simulateur ne modélise ni fériés ni vacances et toute la fenêtre de test tombe pendant les vacances d'été.
   L'effet se mesurera sur la table gold réelle (rentrée de septembre, Toussaint, Noël).
 
-## 6. Risques et limites
+## 6. Risques, limites et données
 - Dérive attendue : saison (température), travaux, nouvelles stations ; mesurée en S6 (section 8)
-- Données personnelles : non (état agrégé des stations, aucune donnée d'usager)
+- **Données personnelles : aucune.** Le modèle et l'API ne voient que l'état agrégé de chaque station : vélos
+  disponibles, capacité, horodatage, et la météo de Lyon. Aucun identifiant d'abonné ni trajet n'entre dans le
+  pipeline. Les clients de l'API sont des services, pas des personnes. La table `predictions` journalise des
+  requêtes sans auteur : la clé d'API est partagée et n'est jamais enregistrée (ADR-0007).
+- **Ce qui changerait si les trajets des abonnés entraient dans le pipeline** (origine, destination, heure, identifiant
+  de carte) :
+  - ce seraient des données personnelles au sens du RGPD : un trajet domicile-travail régulier réidentifie une
+    personne, même pseudonymisée ;
+  - il faudrait une base légale et une finalité écrites, une durée de conservation, et une analyse d'impact (AIPD),
+    car il s'agit de localisation à grande échelle ;
+  - minimiser : agréger par station et par heure **avant** bronze, de sorte que le modèle n'ait jamais besoin du
+    trajet individuel ;
+  - le journal `predictions`, les exports MLflow et le bucket S3 entreraient dans le périmètre : chiffrement,
+    accès nominatifs, purge ;
+  - une clé d'API partagée ne suffirait plus : identité par client, journal des accès, TLS de bout en bout
+    (ADR-0007, « Ce qui ferait changer d'avis »).
+- **Altération du modèle** : l'API refuse un `model.onnx` dont l'empreinte SHA-256 diffère de `metadata.json`
+  (`/ready` en 503). Sur S3, le bucket est versionné, et le rôle de tâche ne peut que lire `models/*` (simulateur IAM,
+  TP8). Limite : l'empreinte est comparée au `metadata.json` déposé à côté du modèle, pas au registre MLflow. Qui peut
+  écrire les deux fichiers peut donc remplacer le modèle.
 
 ## 7. Exploitation
 - Latence cible : < 50 ms par prédiction (S5)
 - Réentraînement : planifié chaque lundi à 6 h (crontab de la VM, `velov.retrain`), promotion validée par
-  un membre du binôme (`velov.promote --apply`) ; règle : même fenêtre, bat la persistance, bat le champion de 2 %
+  un membre du trinôme (`velov.promote --apply`) ; règle : même fenêtre, bat la persistance, bat le champion de 2 %
 - Livraison et retour arrière : [runbook](runbook.md), section 5
 
 ## 8. Monitoring (S6, EX-21)
@@ -120,7 +139,7 @@ aussi les plus mal prédites (autour de 1,8 à 2,0), mais elles restent bien sou
 - Normale et froid : **on ne réentraîne pas**. La dérive est lue, notée ici, et le ratio reste à moins de
   0,07 de l'entraînement.
 - Déménagement : **on réentraîne** sur des données qui contiennent le nouveau comportement (`velov.retrain`).
-  La promotion suit la règle de S4 (`velov.promote`, validée par un membre du binôme), sans automatisme.
+  La promotion suit la règle de S4 (`velov.promote`, validée par un membre du trinôme), sans automatisme.
 - **Seuils retenus** (calibrés par backtest, [ADR-0005](adr/0005-seuils-monitoring.md)) : fenêtre de **3 jours**,
   ratio global > **0,87**, pire station > **1,19** sur au moins **64** prédictions. Sur 55 passages quotidiens
   rejoués : 2 % de fausses alertes (16 % avec les seuils du TP6, 0,90 / 1,0 / 100 sur 7 jours), déménagement

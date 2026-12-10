@@ -18,3 +18,6 @@ Nous retenons ... parce que ...
 
 ## Conséquences
 Ce que cela rend plus facile, plus difficile, ce qu'il faudra surveiller ou revoir.
+
+## Ce qui ferait changer d'avis
+Le seuil mesurable (trafic, coût, latence, contrainte) au-delà duquel cette décision est à revoir.

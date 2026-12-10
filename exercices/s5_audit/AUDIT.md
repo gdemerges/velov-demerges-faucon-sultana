@@ -5,7 +5,36 @@ Locust pour mon API FastAPI de prédiction (POST /v1/predict, GET /health) et di
 
 ## 1-2. Le verdict du script, comparé à la capacité mesurée
 
-Pas encore lancé (manque de temps). Capacité mesurée à l'étape 2 : ~42 req/s sous le SLO, 74 req/s au plafond.
+Lancé le 08/12/2026 (TP7), avec la commande de sa docstring, contre l'API en local :
+- **Image** : `velov-api-b04:760818a-arm64`, modèle 0.2.0, bornée à **1 cœur** (`docker run --cpus 1`).
+- **Machine** : Apple M4 Pro, Locust sur le même poste.
+
+Le locustfile du cours a été lancé ensuite, sur le même conteneur et au même nombre d'usagers (100). CSV bruts dans
+`reports/audit_s5_ia_*.csv` et `reports/audit_s5_cours_*.csv` (`reports/` est ignoré par git).
+
+| | Script IA (`-u 100 -r 100 -t 20s`) | Locustfile du cours (`-u 100 -r 100 -t 60s`) |
+|---|---|---|
+| Verdict affiché | **« SLO respecté : l'API tient la charge »** (moyenne 55,7 ms, routes mélangées) | pas de verdict : p95 et erreurs lus sur `/v1/predict` |
+| Requêtes `/v1/predict` | 17 619 | 5 326 |
+| Erreurs affichées par Locust | 0 % | 0 % |
+| Réponses réelles de l'API (`docker logs`) | **17 630 réponses 422, 0 réponse 200** | 5 396 réponses 200 |
+| Débit | 1 780 req/s (888 sur `/v1/predict`) | 90 req/s sur `/v1/predict` |
+| p95 `/v1/predict` | 67 ms | 26 ms (p99 340 ms) |
+
+Lecture :
+
+- **Aucune prédiction n'a été faite.** Chaque requête est refusée en 422 par Pydantic (« Input should have timezone
+  info », défaut 1), et `response.success()` les compte comme des réussites (défaut 2). Le script mesure le chemin
+  d'erreur de la validation, pas le modèle.
+- **« 100 usagers » n'a pas le même sens** dans les deux colonnes. Sans temps de réflexion (défaut 4), les 100
+  usagers du script envoient 1 780 req/s, 20 fois plus que les 100 usagers réalistes du cours (90 req/s). Le
+  chiffre ne dit rien du trafic que l'API tient.
+- **Le verdict ne dépend pas de l'API.** Sur cette machine, l'API tient réellement 100 usagers (p95 26 ms) : le
+  verdict du script tombe juste, mais par hasard. Sur la machine de mesure de S5 (`w1fix`, 1 cœur), la capacité
+  mesurée était de **~42 req/s sous le SLO**, avec un plafond de 74 req/s et un **p95 de 610 ms à 100 usagers**,
+  donc SLO non tenu. Le script aurait affiché le même « SLO respecté » : il ne peut pas échouer (défauts 2, 5 et 6).
+- Remarque sur la machine : le M4 Pro tient 90 req/s sur un cœur, au-dessus du plafond mesuré en S5 (74 req/s). Les
+  capacités ne se comparent qu'à machine égale (protocole du README, TP5).
 
 ## 3. Les six défauts
 
@@ -38,4 +67,5 @@ sert l'API, règle 1 du protocole), une durée de 20 s sans échauffement (docst
 
 ## Ce qu'en dit un assistant quand on lui demande de relire son propre script
 
-À faire en binôme.
+Non fait séparément : cet audit a lui-même été rédigé par un assistant (Claude Code), avec l'accord du binôme. La
+comparaison « liste humaine contre liste de l'IA » demandée par l'énoncé reste à faire en binôme, avant l'oral.

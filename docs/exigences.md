@@ -8,7 +8,7 @@ qui dit oui ou non.
 
 | ID | Exigence | Comment on la vérifie | Vérifiable dès |
 |---|---|---|---|
-| EX-01 | Une entrée invalide renvoie une erreur 4xx, jamais un 500 | Tests de contrat : bornes, champ inconnu, champ manquant, timestamp sans fuseau → 422 | S1 |
+| EX-01 | Une entrée invalide renvoie une erreur 4xx, jamais un 500 | Tests de contrat : bornes, champ inconnu, champ manquant, timestamp sans fuseau → 422 ; entrées hostiles (`NaN`, `Infinity`, JSON mal formé, un élément fautif dans un lot) → 422 qui ne recopie pas la valeur reçue (`tests/test_api.py`) | S1 |
 | EX-02 | `/ready` reflète la capacité réelle à prédire | `/ready` répond 503 si le modèle est absent ou son empreinte invalide ; le HEALTHCHECK de l'image interroge `/ready` | S1, S2 |
 | EX-03 | Chaque prédiction indique la version du modèle qui l'a produite | Champ `model_version` dans chaque réponse | S1 |
 | EX-04 | Le service démarre depuis un clone propre en suivant la procédure documentée | Un autre binôme suit le README sans aide : en Python (S1), avec `docker compose up` (S2) | S1, S2 |
@@ -29,6 +29,10 @@ qui dit oui ou non.
 | EX-19 | Le service n'est joignable qu'en HTTPS, par le proxy | Port 8000 fermé vu du poste ; `/ready` en 200 avec `--cacert` ; `/metrics` en 404 ; clé privée hors de git (`certs/` ignoré) | S6 |
 | EX-20 | Le SLO d'EX-16 est suivi en continu et une alerte prévient quand il est menacé | Règle d'enregistrement du SLI, alertes vérifiées par `promtool` (`docker/prometheus/alerts.yml`), tableau de bord versionné et provisionné (`docker/grafana/dashboards/velov.json`) | S6 |
 | EX-21 | La dérive et l'erreur réelle sont mesurées sur les prédictions journalisées | Rapport `velov.monitor` commenté (model card, Monitoring) ; MAE face à la persistance, globale et par station ; conduite à tenir dans le runbook (section 10) | S6 |
+| EX-22 | Le déploiement cloud est justifié, chiffré et démonté | Un ADR qui retient un service et en écarte deux par écrit ([ADR-0006](adr/0006-deploiement-cloud.md)) ; [docs/couts.md](couts.md) avec trois niveaux de trafic, chaque poste et ses hypothèses ; la preuve du teardown au 10/12 (`scripts/teardown.sh`, puis deux listes vides : [docs/teardown.md](teardown.md), capture `docs/teardown.png`) | S7, S8 |
+| EX-23 | Aucun secret dans le dépôt, l'image ni la définition de tâche ; les secrets vivent dans `.env` (VM) ou Secrets Manager (cloud) | Job CI `secrets` (gitleaks sur tout l'historique) ; job `image` : `docker history` et `docker inspect` sans clé, l'image refuse de démarrer sans `API_KEY` ; la révision Fargate n'a `API_KEY` que dans `secrets` (ARN), pas dans `environment` ([preuves](preuves_tp8.md)) ; `.env` ignoré, `.env.example` sans valeur | S8 |
+| EX-24 | Les routes métier refusent un client sans clé valide ; les sondes restent publiques | `tests/test_security.py` : sans clé 401, mauvaise clé 401, bonne clé 200 sur `/v1/predict` et `/v1/predict/batch`, `/health` et `/ready` sans clé, démarrage refusé sans clé ; job CI `image` : 401, 401, 200 sur l'image construite ; en séance, sur la VM par le proxy et sur la tâche Fargate ([ADR-0007](adr/0007-securite.md)) | S8 |
+| EX-25 | Les permissions cloud sont minimales, et chaque protection est prouvée par un refus | Simulateur IAM sur le rôle de tâche : `GetObject` allowed, `PutObject` et `DeleteObject` implicitDeny ; `aws s3 ls` en HTTP refusé (politique `aws:SecureTransport`) ; blocage d'accès public et versioning actifs ; le rôle d'exécution ne lit que `velov/<B>/*` ([preuves](preuves_tp8.md)) | S8 |
 
 EX-05 et EX-06 sont vérifiées par la CI à chaque push depuis S4 (`test_model_beats_persistence_baseline`, job `secrets`).
 

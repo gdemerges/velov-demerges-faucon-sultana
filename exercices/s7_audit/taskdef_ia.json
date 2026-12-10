@@ -1,0 +1,28 @@
+{
+  "family": "velov-api",
+  "networkMode": "bridge",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "256",
+  "memory": "4096",
+  "executionRoleArn": "arn:aws:iam::123456789012:role/ecsTaskExecutionRole",
+  "containerDefinitions": [
+    {
+      "name": "velov-api",
+      "image": "123456789012.dkr.ecr.eu-west-3.amazonaws.com/velov-api:latest",
+      "essential": true,
+      "portMappings": [{ "containerPort": 8000, "hostPort": 80 }],
+      "environment": [
+        { "name": "MODEL_URI", "value": "s3://velov-models/models/latest" },
+        { "name": "AWS_ACCESS_KEY_ID", "value": "YOUR_AWS_ACCESS_KEY_ID" },
+        { "name": "AWS_SECRET_ACCESS_KEY", "value": "YOUR_AWS_SECRET_ACCESS_KEY" },
+        { "name": "AWS_DEFAULT_REGION", "value": "eu-west-3" }
+      ],
+      "healthCheck": {
+        "command": ["CMD-SHELL", "curl -f http://localhost:8000/health || exit 1"],
+        "interval": 30,
+        "timeout": 5,
+        "retries": 3
+      }
+    }
+  ]
+}

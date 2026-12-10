@@ -33,6 +33,7 @@ python -m velov.data                 # génère data/velov_history.csv (simulate
 python -m velov.train                # entraîne, exporte models/model.onnx (servi) + model.joblib + metadata.json
 python -m velov.train --mlflow       # idem + journalisation MLflow (puis : mlflow ui)
 pytest                               # tests
+export API_KEY=$(openssl rand -hex 32)  # TP8 : sans clé d'API, l'API refuse de démarrer (PowerShell : $env:API_KEY=...)
 uvicorn velov.api.main:app --reload  # API sur http://127.0.0.1:8000/docs (--reload : en dev uniquement)
 ```
 
@@ -40,10 +41,13 @@ Exemple d'appel :
 
 ```bash
 curl -X POST http://127.0.0.1:8000/v1/predict \
-  -H "Content-Type: application/json" \
+  -H "Content-Type: application/json" -H "X-API-Key: $API_KEY" \
   -d '{"station_id": 3, "timestamp": "2026-10-06T08:00:00+02:00", "capacity": 20,
        "bikes_available": 12, "temperature": 14.5, "is_raining": false}'
 ```
+
+Sans en-tête `X-API-Key`, ou avec une mauvaise clé, l'API répond 401 ; `/health`, `/ready` et `/v1/model` restent
+sans clé ([ADR-0007](docs/adr/0007-securite.md)).
 
 Le `timestamp` doit porter un fuseau (`+02:00`, `Z`...) : sans fuseau, l'API répond 422.
 Les instants sont renvoyés et journalisés en UTC (`"target_timestamp": "2026-10-06T07:00:00Z"`).
@@ -99,6 +103,11 @@ docker compose logs -f collector                  # "grandlyon : 457 lignes lues
 Tests de qualité (`dbt/models/*/*.yml`, `dbt/tests/`) : `not_null`, `relationships` (gold -> stations),
 capacité dans [1, 80] avec seuil (avertissement dès 1 ligne, échec au-delà de 5), unicité (station, heure),
 absence de regard vers le futur. Un test silver en échec empêche la reconstruction de gold.
+
+Fraîcheur (TP3, Stretch) : `cd dbt && dbt source freshness --profiles-dir .` avertit après 2 h sans relevé dans
+`bronze.station_status` et échoue après 3 h. Une collecte arrêtée ne fait pas échouer `dbt build` (gold se
+reconstruit sur des données figées) : le build horaire (`scripts/dbt_build.sh`) pousse donc l'âge du dernier
+relevé, et l'alerte `CollecteArretee` se déclenche au-delà de 3 h.
 
 Choix batch / micro-batch / streaming : [ADR-0002](docs/adr/0002-batch-micro-batch-streaming.md).
 Exploitation : [runbook](docs/runbook.md).
@@ -209,14 +218,15 @@ pire que la persistance, fenêtres différentes) avant d'être appliquée.
 
 | Job | Vérifie | Exigences |
 |---|---|---|
-| `tests` | `ruff check`, `ruff format --check`, pytest (API, features, contrat, ONNX, modèle, registre) | EX-01, EX-03, EX-05, EX-13, EX-14 |
+| `tests` | `ruff check`, `ruff format --check`, pytest (API, entrées hostiles, features, contrat, ONNX, modèle, registre), avertissements traités comme des erreurs | EX-01, EX-03, EX-05, EX-13, EX-14 |
 | `secrets` | gitleaks 8.30.1 sur tout l'historique (`fetch-depth: 0`), binaire vérifié par SHA-256 | EX-06 |
 | `data` | ingestion simulée, `dbt build` sur PostgreSQL, entraînement `--from-gold` (Pandera) | EX-10 à EX-12 |
-| `image` (après `tests` et `secrets`) | build, `/ready` en 200 sous 60 s (sinon logs), utilisateur non-root, `/v1/model` | EX-02 |
+| `image` (après `tests` et `secrets`) | build, `/ready` en 200 sous 60 s (sinon logs), utilisateur non-root, `/v1/model`, `NaN` refusé en 422 | EX-01, EX-02 |
+| `supervision` | `promtool check config`, `promtool test rules` (`docker/prometheus/alerts_test.yml`), `nginx -t`, JSON de `deploy/` et du tableau Grafana sans compte ni clé AWS | EX-19, EX-20, EX-22 |
 
 Actions épinglées par SHA de commit (`actions/checkout` v7.0.1, `actions/setup-python` v7.1.0).
 Protection de `main` (EX-15), une fois dans les réglages du fork : *Settings > Branches > Add rule* sur `main`,
-« Require status checks to pass » avec les quatre jobs du workflow `ci`, et « Require a pull request before merging ».
+« Require status checks to pass » avec les cinq jobs du workflow `ci`, et « Require a pull request before merging ».
 
 **Should : livrer le champion sur la VM, et revenir en arrière** ([ADR-0004](docs/adr/0004-livraison-du-modele.md)) :
 
@@ -228,7 +238,7 @@ API_IMAGE=velov-api:m1-<commit> docker compose up -d --no-build --wait api   # r
 ```
 
 **Stretch : réentraînement planifié** : crontab de la VM, chaque lundi à 6 h (`velov.retrain` enregistre un
-challenger et affiche la décision ; un membre du binôme valide avec `--apply`). La ligne complète est dans
+challenger et affiche la décision ; un membre du trinôme valide avec `--apply`). La ligne complète est dans
 l'en-tête de `src/velov/retrain.py`. Le runner GitHub ne joint pas le registre : pas de réentraînement dans la CI.
 
 | Exigence | Preuve |
@@ -343,18 +353,35 @@ Seul changement par rapport à `w1fix` : `compose.workers.yaml` (`--workers 2`) 
 |---|---|---|---|---|---|---|---|
 | 10 | 950 | 0.0 | 8.7 | 59 | 65 | 70 | ok |
 | 25 | 2349 | 0.0 | 21.0 | 59 | 68 | 100 | ok |
+| 50 | — | — | — | — | — | — | non mesuré |
+| 100 | 537 | 0.0 | *66.7* | *69* | *230* | *360* | *interrompu* |
+| 150 | 14040 | 0.0 | **117.4** | 80 | **550** | 960 | KO |
 
-**Mesure interrompue après le palier 25 (manque de temps) : non concluante.** Aux paliers 10 et 25, le débit est le même qu'avec un worker (8,7 et 21 req/s) : il est fixé par les usagers (loi de Little, ~1 req/s par usager), pas par l'API. La question « le débit double-t-il ? » se tranche aux paliers 100 et 150, à relancer : `./loadtest/paliers.sh http://localhost:8000 w2`. Attendu : plafond vers 2 × 74 req/s si le CPU de l'API reste le goulot, moins si la base (35 % d'un cœur à 74 req/s) ou Locust saturent ; chaque worker charge son modèle (~100 Mo par process).
+Le palier 100 a été coupé au bout de ~8 s, pendant la montée en charge : ses chiffres (en italique) ne comptent pas.
+Le palier 150 a tourné ses 2 min complètes juste après (`results/w2/u150.log`, 17/11 15:56).
+
+**À 150 usagers, deux workers servent 117 req/s contre 74 pour un seul (× 1,6), avec un p95 de 550 ms contre
+1 400 ms.** Le débit ne double pas *dans cette mesure*, mais elle ne prouve pas que l'API plafonne : Locust est en
+boucle fermée (0,5 à 1,5 s de réflexion, 1 s en moyenne), donc par la loi de Little 150 usagers ne peuvent pas
+envoyer plus de 150 / (1 + 0,141 s de latence moyenne) ≈ 131 req/s, et le débit total mesuré (avec `/health`) est
+de 129 req/s. C'est la charge qui bloque, pas l'API. Le plafond de `w2` est donc **au-dessus de 117 req/s** ; pour
+le trancher, il faut des paliers à 200 et 300 usagers, en vérifiant que Locust reste sous 90 % de CPU.
+
+Mémoire : 211 Mio pour l'API à deux workers contre 99 Mio à un seul (`docker stats`, `results/w2/docker_stats.txt`
+relevé après le palier 25) : chaque worker charge son propre modèle (S5 · 15), la mémoire double avec eux.
 
 ### Comparaison des configurations
 
-| Config | Capacité sous le SLO | Plafond | p95 à 50 usagers |
+| Config | Capacité sous le SLO | Plafond | p95 à 150 usagers |
 |---|---|---|---|
-| w1 (ORT 20 threads) | 0 req/s | ~7 req/s | 7 200 ms |
-| w1fix (ORT 1 thread) | ~42 req/s | 74 req/s | 84 ms |
-| w2 (2 workers) | à mesurer (paliers 100-150 non faits) | — | — |
+| w1 (ORT 20 threads) | 0 req/s | ~7 req/s | 24 000 ms |
+| w1fix (ORT 1 thread, 1 cœur) | ~42 req/s | 74 req/s | 1 400 ms |
+| w2 (2 workers, 2 cœurs) | ≥ 21 req/s (paliers 50 et 100 à refaire) | > 117 req/s (non atteint) | 550 ms |
 
-Conclusion chiffrée : une modification d'une ligne (threads ORT) multiplie le plafond par 10 (7 -> 74 req/s) et ramène le p95 à 50 usagers de 7,2 s à 84 ms.
+Conclusion chiffrée : une modification d'une ligne (threads ORT) multiplie le plafond par 10 (7 -> 74 req/s) et
+ramène le p95 à 50 usagers de 7,2 s à 84 ms. Un second worker sur un second cœur ajoute au moins 58 % de débit à
+150 usagers et divise le p95 par 2,5, pour deux fois la mémoire. Reste à refaire : paliers 50 et 100 de `w2`
+(capacité sous le SLO), puis 200 et 300 (plafond).
 
 ## Optimiser le modèle (TP5, Should et Stretch)
 
@@ -370,7 +397,7 @@ mesuré dans l'ADR-0003 (section « Triplet mesuré »).
 
 ### Audit d'un test de charge écrit par une IA
 
-Analyse des six défauts (ligne, effet sur le verdict, correction) et demande réécrite : [exercices/s5_audit/AUDIT.md](exercices/s5_audit/AUDIT.md). Le script n'a pas encore été lancé contre l'API (étapes 1-2 de l'audit) ; attendu : 100 % de 422 comptés comme succès (timestamp sans fuseau), d'où un « SLO respecté » sans aucune prédiction.
+Analyse des six défauts (ligne, effet sur le verdict, correction) et demande réécrite : [exercices/s5_audit/AUDIT.md](exercices/s5_audit/AUDIT.md). Étapes 1-2 lancées au TP7 : le script affiche « SLO respecté » avec 0 % d'erreurs et 1 780 req/s, alors que ses 17 619 prédictions sont **toutes des 422** (timestamp sans fuseau), comptées comme réussites.
 
 ### Ce qu'on ferait ensuite (extensions, protocole de l'étape 2)
 
@@ -387,7 +414,7 @@ ruff, la somme des étapes du banc comparée à `_predict()` appelé tel quel, l
 répétition du palier du coude. Corrigé en cours de route : les paliers relancés sans `MSYS_NO_PATHCONV` (Git Bash
 réécrivait les chemins passés à Locust), et la première capture des compteurs cgroup (chemin réécrit de la même façon).
 L'audit du locustfile IA (six défauts) a été rédigé par l'assistant, pas « sans assistant » comme le demande l'énoncé :
-à refaire en binôme avant l'oral.
+à refaire en trinôme avant l'oral.
 
 
 ## Exploiter le service (TP6) : HTTPS, métriques, alertes, dérive
@@ -443,7 +470,7 @@ Une alerte (code 1) laisse une ligne dans `logs/monitor.log` et dans `journalctl
 vérifié en rejouant la semaine « déménagement ». La même crontab lance `dbt build` toutes les heures
 (`scripts/dbt_build.sh`).
 
-Non fait : l'audit de la supervision écrite par une IA, noté individuellement, à faire en binôme sans assistant.
+Audit de la supervision écrite par une IA (Should) : [docs/audit_tp6.md](docs/audit_tp6.md), fait au TP7 par l'assistant avec l'accord du trinôme.
 
 **Extension choisie** : Monitoring ML planifié (★★★), [docs/extension.md](docs/extension.md).
 
@@ -463,6 +490,157 @@ Corrigés en cours de route :
 - `velov.replay` (fourni) importait `load_table`, absent de notre `train.py` ;
 - `release.sh` interrogeait le port 8000, qui n'est plus publié ;
 - le test de dérive : sous 1 000 lignes, Evidently renvoie une p-value et non une distance.
+
+## L'API sur AWS (TP7) : ECR, S3, Fargate, coûts
+
+Région `eu-north-1` (compte au plan gratuit : `eu-west-3` est refusée par l'organisation), binôme `b04`. Les
+gabarits sont dans [deploy/](deploy/README.md) : ils ne contiennent ni identifiant de compte ni clé, et sont rendus
+par `scripts/render.py` à partir de `deploy/env.sh`, qui est ignoré par git.
+
+```
+poste ──HTTP :8000 (IP autorisée seule)──> tâche Fargate 0,5 vCPU / 1 Go ──au démarrage──> s3://velov-models-b04/models/v0.2.0
+                                              image ECR velov-api-b04:<commit>     journaux /velov/b04 (7 jours)
+```
+
+| Étape | Résultat |
+|---|---|
+| 1. Image | `velov-api-b04:2c29090` sur ECR (tags non modifiables), `linux/amd64`, boto3 1.44.19 dans l'image |
+| 2. Modèle sur S3 | `models/v0.2.0` : `model.onnx` + `metadata.json` ; en local avec ce `MODEL_URI`, `/ready` répond 200 et `/v1/model` donne 0.2.0 |
+| 3. Service | rôle d'exécution (ECR, journaux) et rôle de tâche (lecture de `models/*` seulement) ; `runningCount` 1, tâche HEALTHY, `/ready` 200, prédiction depuis le poste, démarrage visible dans `/velov/b04` |
+| 4. Mesure et coûts | Locust 10 usagers, 2 min : p95 160 ms (dont ~45 ms de réseau), 8,3 req/s, 0 erreur ; 23,62 $/mois au niveau nominal : [docs/couts.md](docs/couts.md), [ADR-0006](docs/adr/0006-deploiement-cloud.md) |
+
+**Modèle servi.** Le registre MLflow de la VM est vide depuis le TP6 (model card) et la VM était injoignable ce
+jour-là. Le modèle déposé sur S3 est donc le 0.2.0 entraîné pendant le build de l'image (`MODEL_FROM=train`) :
+même code, mêmes données (empreinte `4a861c99`), MAE 1,354 comme dans la model card. Le fichier ONNX, réentraîné,
+n'a cependant pas la même empreinte que celui de la VM (`e488be73` contre `e822e260`), et `registry` est vide dans
+`/v1/model`. Le préfixe porte donc la `model_version` (`v0.2.0`) et non un numéro de registre.
+
+**Relancer pour une séance.** Le service est défini mais à 0 tâche :
+
+```bash
+. deploy/env.sh
+aws ec2 authorize-security-group-ingress --group-id $SG --protocol tcp --port 8000 \
+    --cidr $(curl -s https://checkip.amazonaws.com)/32       # IP de la salle, si elle a changé
+aws ecs update-service --cluster velov-$B --service api --desired-count 1
+export IP=$(./scripts/task_ip.sh) && curl -s http://$IP:8000/ready
+```
+
+Sous zsh, lancer ces commandes dans `bash` : zsh ne découpe pas `$TAGS` en plusieurs mots.
+
+**Should** (détails et mesures : [docs/couts.md](docs/couts.md), section 5) :
+
+| Should | Résultat |
+|---|---|
+| ARM64, tâche sur Graviton | image `<commit>-arm64`, service `api-arm64` (`deploy/ecs/taskdef-arm64.json`) : p95 130 ms contre 160 ms en x86, 6 ms dans l'API contre 12,5 ms, 19,65 $ contre 23,62 $ par mois |
+| Batch horaire planifié | `python -m velov.batch` lancé par EventBridge Scheduler (`cron(5 * * * ? *)`) : 457 stations écrites dans `s3://velov-models-b04/predictions/<jour>/<heure>.csv` ; 3,6 à 3,7 s de travail, 40 à 49 s de tâche, ~0,23 $/mois ; planification désactivée en fin de séance |
+| Audit d'une définition de tâche écrite par une IA | [docs/audit_tp7.md](docs/audit_tp7.md) : six défauts, chacun avec sa correction et sa raison. Les trois premiers sont confirmés par le refus d'AWS à l'enregistrement, et l'absence de curl dans l'image a été vérifiée |
+
+```bash
+./scripts/batch_schedule.sh enable                        # disable en fin de séance
+aws s3 ls s3://velov-models-$B/predictions/ --recursive    # un fichier par heure
+```
+
+IA déclarée (TP7) : Claude Code (Opus 5.5) a intégré les fichiers fournis (`s7-prep`) et branché `MODEL_URI` dans
+l'API ONNX. Il a écrit `velov.batch` et ses tests, ainsi que les gabarits du batch, du scheduler et de la tâche ARM64,
+et a étendu `teardown.sh`. Il a aussi créé les ressources AWS par la CLI, lancé les mesures, lu les tarifs dans l'API
+Price List et rédigé `docs/couts.md`, l'ADR-0006 et cette section. Il a aussi produit la définition de tâche « écrite
+par une IA » (`exercices/s7_audit/`) et rédigé son audit, avec l'accord du trinôme.
+
+Vérifications :
+- pytest et ruff ;
+- `describe-images` et le manifeste de l'image (`linux/amd64`) ;
+- `/ready`, `/v1/model` et une prédiction, en local puis sur la tâche ;
+- les journaux CloudWatch ;
+- `runningCount` à 0 en fin de séance.
+
+## Sécuriser, puis tout éteindre (TP8)
+
+IA déclarée. Départ : tag `tp7`. Décisions dans l'[ADR-0007](docs/adr/0007-securite.md) (numéro 0007 : 0004 était
+pris), exigences EX-23 à EX-25 dans [docs/exigences.md](docs/exigences.md).
+
+| Étape | Ce qui est fait | Preuve |
+|---|---|---|
+| 1. Aucun secret dans le dépôt ni l'image | job CI `secrets` : gitleaks 8.30.1 (binaire vérifié par SHA-256) sur tout l'historique ; job `image` : `docker history --no-trunc` et `docker inspect` sans `key\|secret\|password\|token` ; `.env` ignoré, `.env.example` commité sans valeur | CI au vert sur `tp8` ; `git ls-files \| grep -E "\.env$\|\.pem$\|\.key$"` ne renvoie rien |
+| 2. L'API refuse les inconnus | `src/velov/api/security.py` : en-tête `X-API-Key`, comparaison à temps constant ; démarrage refusé sans `API_KEY` (pas de valeur par défaut) ; routes métier protégées, sondes et `/v1/model` publiques | `tests/test_security.py` (401, 401, 200 ; démarrage refusé) ; job CI `image` : 401, 401, 200 sur l'image construite ; VM par le proxy : à faire en séance |
+| 3. La clé dans Secrets Manager | `deploy/ecs/taskdef.json` (et `-arm64`) : `"secrets": [{"name": "API_KEY", "valueFrom": "${SECRET_ARN}"}]` ; politique `lire-cle-api` sur le rôle d'exécution | `./scripts/securiser_aws.sh cle` → [docs/preuves_tp8.md](docs/preuves_tp8.md) |
+| 4. Rôle prouvé, bucket verrouillé | simulateur IAM sur `velov-task-<B>` ; blocage d'accès public, versioning, politique `aws:SecureTransport` | `./scripts/securiser_aws.sh bucket` → [docs/preuves_tp8.md](docs/preuves_tp8.md) (attendu : allowed, implicitDeny, implicitDeny ; `s3 ls` en HTTP refusé) |
+| 5. Écrire ce qu'on a décidé | [ADR-0007](docs/adr/0007-securite.md), [runbook section 11](docs/runbook.md) (clé divulguée, VM et cloud), [model card section 6](docs/model_card.md) (données personnelles), EX-23 à EX-25 | ces fichiers |
+| Teardown | `./scripts/teardown.sh --dry-run`, puis `./scripts/teardown.sh` : suppression dans l'ordre, puis vérification par les tags | [docs/teardown.md](docs/teardown.md) (deux listes vides) et `docs/teardown.png` (Tag Editor) |
+
+**Sur la VM** (étape 2). `compose.yaml` exige `API_KEY` : sans elle dans `.env`, **toute** commande `docker compose`
+échoue, collecteur et monitoring compris. Il faut donc l'ajouter avant tout le reste.
+
+```bash
+git pull && echo "API_KEY=$(openssl rand -hex 32)" >> .env && ./scripts/release.sh
+export API_KEY=$(grep ^API_KEY= .env | cut -d= -f2-)      # sur le poste : la même valeur, par un canal sûr
+BODY='{"station_id":2,"timestamp":"2026-10-06T08:00:00+02:00","capacity":20,"bikes_available":12,"temperature":14.5,"is_raining":false}'
+for k in "" mauvaise-cle "$API_KEY"; do
+  curl -s --cacert certs/velov.crt -o /dev/null -w "%{http_code}\n" -X POST https://$VM/v1/predict \
+    -H 'content-type: application/json' -H "X-API-Key: $k" -d "$BODY"
+done                                                       # 401, 401, 200
+```
+
+**Dans le cloud** (étapes 3 et 4, puis teardown), depuis un poste qui a la CLI AWS :
+
+```bash
+. deploy/env.sh
+./scripts/securiser_aws.sh cle       # secret, politique du rôle d'exécution, révision, 401 / 401 / 200 sur la tâche
+./scripts/securiser_aws.sh bucket    # simulateur, blocage public, versioning, politique TLS, s3 ls en HTTP refusé
+# montrer à l'enseignant AVANT le teardown
+./scripts/teardown.sh --dry-run && ./scripts/teardown.sh   # puis --check si l'index de tags traîne
+```
+
+**Should et Stretch** :
+
+| Niveau | Quoi | Résultat |
+|---|---|---|
+| Should | Rotation de la clé, chronométrée | procédure et mesure dans le [runbook, section 11](docs/runbook.md) ; durée réelle à mesurer en séance |
+| Should | pip-audit en CI | job `dependances` : `pip-audit` sur `requirements.txt` (les dépendances de l'image) |
+| Should | Audit d'une sécurisation écrite par une IA | non fait : pas de fichier fourni (`exercices/s8_audit/`) |
+| Stretch | Limite de débit par clé | 1 200 req/min par clé (capacité d'une tâche sous le SLO), 429 + `Retry-After` au-delà ; testé (`tests/test_security.py`) ; `RATE_LIMIT_PER_MINUTE=0` pour un test de charge |
+| Stretch | Trivy | non fait |
+| Stretch | Empreinte du modèle au démarrage | déjà en place depuis S1 contre `metadata.json` (`/ready` en 503 si elle diffère) ; la comparaison au registre MLflow n'est pas faite (model card, section 6) |
+
+Clients adaptés : `loadtest/locustfile.py` et `velov.replay` envoient `X-API-Key` (lue dans `API_KEY`, jamais en
+argument de commande).
+
+IA déclarée (TP8) : Claude Code (Opus 5.5) a lu l'énoncé et écrit les fichiers suivants :
+- `security.py` et ses tests ;
+- les changements de la CI, du compose et des clients (Locust, `velov.replay`) ;
+- `scripts/securiser_aws.sh` et la vérification par les tags de `teardown.sh` ;
+- l'ADR-0007, la section 11 du runbook, la section 6 de la model card et EX-23 à EX-25.
+
+Vérifié ici :
+- `pytest` : 116 tests au vert, dont 26 dans `test_security.py` ;
+- `ruff check` et `ruff format --check` ;
+- `pip-audit -r requirements.txt` : aucune vulnérabilité connue ;
+- `docker compose config` refuse de s'exécuter sans `API_KEY` ;
+- `deploy/*.json` sont du JSON valide, sans identifiant de compte.
+
+`pyproject.toml` ignore nommément l'avertissement d'`opentelemetry._logs` : opentelemetry-api 1.46, non épinglée, le
+déclenche à l'import de fastapi. Sans ce filtre, `pytest` échouait déjà sur `tp7`.
+
+Ces étapes restent à faire en séance par le trinôme, sur la VM et le compte AWS
+(la CLI AWS n'était pas installée sur le poste utilisé) :
+- l'étape 2 sur la VM ;
+- les étapes 3 et 4 ;
+- la mesure de rotation ;
+- le teardown et sa capture.
+
+## Audits des exercices en mode « IA imposée »
+
+Faits par l'assistant (Claude Code) avec l'accord du trinôme. Chaque défaut est vérifié par une mesure ou une
+exécution, pas seulement à la lecture. La comparaison « liste humaine contre liste de l'IA » demandée par les
+énoncés reste à faire en trinôme.
+
+| Séance | Fichier audité | Audit | Ce qui le prouve |
+|---|---|---|---|
+| TP2 | Dockerfile écrit par une IA | [docs/audit_tp2.md](docs/audit_tp2.md) | construit sur notre dépôt : échec sur onnxruntime ; sans l'entraînement, 1,76 Go, root, clé et mot de passe lisibles dans `docker history` |
+| TP3 | jointure SQL écrite par une IA | [docs/audit_tp3.md](docs/audit_tp3.md) | exécutée dans le pipeline du cours : la feature seule bat la persistance de 45 % (fuite du futur), météo de h + 2 |
+| S4 | audit d'une CI | non fait | `exercices/s4_audit/` jamais publié par le cours |
+| TP5 | test de charge Locust | [exercices/s5_audit/AUDIT.md](exercices/s5_audit/AUDIT.md) | « SLO respecté » affiché avec 100 % de 422 |
+| TP6 | supervision (métriques, alertes, dérive) | [docs/audit_tp6.md](docs/audit_tp6.md) | buckets par défaut sans 0,2 s, imports Evidently absents en 0.7.23, pas de node_exporter |
+| TP7 | définition de tâche ECS | [docs/audit_tp7.md](docs/audit_tp7.md) | trois refus de `register-task-definition`, curl absent de l'image |
 
 ## Exigences du projet
 
@@ -486,6 +664,7 @@ src/velov/
   replay.py        rejoue une semaine contre l'API (S6, fourni) ; monitor.py : dérive et erreur réelle (S6)
   api/main.py      FastAPI : /health, /ready, /v1/model, /v1/predict, /metrics (S6)
   api/schemas.py   contrat d'entrée / sortie (Pydantic)
+  api/security.py  clé d'API (X-API-Key) et limite de débit par clé (TP8)
 dbt/               modèles silver et gold, contrat, tests de qualité
 .github/workflows/ ci.yml : lint, tests, secrets, données, image (S4)
 compose.mlflow.yaml, docker/   serveur MLflow (S4)
@@ -501,3 +680,20 @@ exercices/         démo pickle (S1)
 Chaque activité indique son mode : **sans IA**, **IA déclarée** ou **IA imposée**.
 En mode IA déclarée, ajoutez dans la description de vos commits ou de votre rendu :
 outil utilisé, ce que vous lui avez demandé, ce que vous avez vérifié ou corrigé.
+
+### Passe d'amélioration après le TP7 (IA déclarée)
+
+Claude Code (Opus 5.5) a relu le projet contre les énoncés des TP1 à TP7, écrit les correctifs et préparé les
+commits ; le trinôme les a relus avant de les committer. Ce qui a été vérifié, et comment :
+
+| Changement | Vérification |
+|---|---|
+| 422 sans recopier la valeur refusée (EX-01, correction du TP1, cas 5) | `NaN`, `Infinity` et `-Infinity` donnaient une 500 avant ; les nouveaux tests échouent sans le correctif, passent avec ; l'image construite répond 422 |
+| Avertissements traités comme des erreurs (TP1, cas 3), signature MLflow en float64 | `pytest` : 90 tests au vert, aucun avertissement de notre code |
+| Étape 4 du TP5 conclue avec le palier 150 de `w2` | chiffres relus dans `results/w2/u150_stats.csv` ; loi de Little recalculée à la main |
+| Tests unitaires des alertes, job CI `supervision` | `promtool test rules` et `check config` : SUCCESS (prom/prometheus:v3.13.5) ; `nginx -t` : OK |
+| Fraîcheur de bronze, alerte `CollecteArretee` | sur une base PostgreSQL jetable : `ERROR STALE` sur l'historique simulé, `pass` avec un relevé de l'heure ; `dbt build` : `PASS=34` |
+| `.dockerignore`, HEALTHCHECK, `restart` du compose | image construite, `/ready` en 200 ; `docker compose config` sur les trois fichiers : OK |
+
+Non vérifié ici : la CI sur GitHub (à lire après le push) et le comportement sur la VM (redémarrage, alerte
+`CollecteArretee` après un vrai arrêt du collecteur).

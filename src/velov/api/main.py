@@ -10,8 +10,18 @@ Endpoints attendus (niveaux du TP1 : Must, Should, Stretch) :
     GET  /v1/model          [S4]      quel modèle tourne : version du registre, run, données (EX-13)
     GET  /metrics           [S6]      métriques Prometheus (débit, erreurs, latence, modèle servi)
 
+Les routes métier (/v1/predict, /v1/predict/batch) exigent l'en-tête X-API-Key (TP8, security.py) ; au-delà de
+RATE_LIMIT_PER_MINUTE appels par clé, 429. /health, /ready, /v1/model et /metrics restent sans clé (ADR-0007).
+
 Chaque réponse porte l'en-tête X-Process-Time-Ms : le temps passé DANS l'API (S1, mesuré au TP5).
 /metrics n'est lu que par Prometheus, dans le réseau du compose : le proxy le renvoie en 404 (EX-19).
+
+Configuration :
+    API_KEY    obligatoire, 16 caractères au moins : sans elle l'API refuse de démarrer (TP8)
+    RATE_LIMIT_PER_MINUTE  appels par minute et par clé (défaut 1200, 0 = sans limite)
+    MODEL_DIR  dossier contenant le modèle et metadata.json (défaut : models)
+    MODEL_URI  optionnel, s3://<bucket>/models/v<N> : le dossier est téléchargé depuis S3 au
+               démarrage et prend le pas sur MODEL_DIR (S7, voir model_source.py)
 
 Lancement :
     uvicorn velov.api.main:app --reload
@@ -29,17 +39,21 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from prometheus_client import Gauge
 from prometheus_fastapi_instrumentator import Instrumentator
 
 from velov import db
+from velov.api.model_source import resolve_model_dir
 from velov.api.schemas import (
     BatchPredictionRequest,
     BatchPredictionResponse,
     PredictionRequest,
     PredictionResponse,
 )
+from velov.api.security import check_configured, rate_limit
 from velov.artifact import METADATA_FILENAME, onnx_feeds, onnx_session, sha256_of
 from velov.features import FEATURES, add_features
 
@@ -71,14 +85,17 @@ def load_model(model_dir: Path) -> tuple[object, dict]:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Fourni : exécuté une fois au démarrage (avant yield) et à l'arrêt (après yield)."""
-    model_dir = Path(os.getenv("MODEL_DIR", "models"))
+    # Avant tout le reste, et hors du try : sans clé d'API, l'API refuse de démarrer (TP8).
+    check_configured()
+    source = os.getenv("MODEL_URI") or os.getenv("MODEL_DIR", "models")
     try:
+        model_dir = resolve_model_dir(os.getenv("MODEL_URI"), os.getenv("MODEL_DIR", "models"))
         STATE["model"], STATE["metadata"] = load_model(model_dir)
-        logger.info("Modèle %s chargé", STATE["metadata"]["model_version"])
+        logger.info("Modèle %s chargé depuis %s", STATE["metadata"]["model_version"], source)
         MODEL_INFO.clear()
         MODEL_INFO.labels(model_version=STATE["metadata"]["model_version"]).set(1)
     except Exception:
-        logger.exception("Échec du chargement du modèle depuis %s", model_dir)
+        logger.exception("Échec du chargement du modèle depuis %s", source)
     url = db.database_url()
     if url:
         try:
@@ -105,6 +122,18 @@ async def add_process_time(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Process-Time-Ms"] = f"{(time.perf_counter() - start) * 1000:.2f}"
     return response
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """EX-01 : une entrée refusée donne une 422, jamais une 500.
+
+    Le gestionnaire par défaut recopie la valeur refusée (« input ») dans la réponse. Le parseur JSON de Python
+    accepte NaN et Infinity, que Pydantic refuse bien, mais qu'une réponse JSON stricte ne sait pas écrire :
+    la 422 elle-même plantait en 500 (correction du TP1, cas 5). On renvoie où et pourquoi, pas la valeur.
+    """
+    errors = [{"loc": list(e["loc"]), "msg": e["msg"], "type": e["type"]} for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": errors})
 
 
 @app.get("/health")
@@ -166,14 +195,14 @@ def _log(items: list[PredictionRequest], responses: list[PredictionResponse]) ->
         logger.exception("Échec de l'enregistrement de la prédiction")
 
 
-@app.post("/v1/predict", response_model=PredictionResponse)
+@app.post("/v1/predict", response_model=PredictionResponse, dependencies=[Depends(rate_limit)])
 def predict(request: PredictionRequest) -> PredictionResponse:
     responses = _predict([request])
     _log([request], responses)
     return responses[0]
 
 
-@app.post("/v1/predict/batch", response_model=BatchPredictionResponse)
+@app.post("/v1/predict/batch", response_model=BatchPredictionResponse, dependencies=[Depends(rate_limit)])
 def predict_batch(request: BatchPredictionRequest) -> BatchPredictionResponse:
     responses = _predict(request.items)
     _log(request.items, responses)

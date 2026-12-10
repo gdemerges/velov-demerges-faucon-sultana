@@ -99,6 +99,15 @@ groups:
           summary: "dbt build en échec : gold garde sa dernière version valide"
           runbook: "docs/runbook.md, section 7 : logs/dbt_build.last.txt, puis « dbt build échoue »"
 
+      # La collecte (collector) ne fait échouer aucun build : gold se reconstruit sur des données figées.
+      # dbt source freshness, lancé par scripts/dbt_build.sh, pousse l'âge du dernier relevé (sources.yml : 3 h).
+      - alert: CollecteArretee
+        expr: velov_bronze_age_seconds > 3 * 3600
+        labels: {severity: data}
+        annotations:
+          summary: "Dernier relevé bronze vieux de {{ $value | humanizeDuration }} : la collecte est arrêtée"
+          runbook: "docs/runbook.md, section 7 : La collecte s'est arrêtée"
+
       - alert: DbtBuildAbsent
         expr: time() - max(velov_dbt_build_last_run_timestamp_seconds) > 3 * 3600 or absent(velov_dbt_build_last_run_timestamp_seconds)
         for: 10m

@@ -9,6 +9,8 @@ services:
       - "127.0.0.1:${DB_PORT:-5432}:5432"   # accès local pour l'ingestion et dbt (jamais exposé hors machine)
     volumes:
       - pgdata:/var/lib/postgresql/data
+    # Redémarre après un plantage ou un reboot de la VM : sans base, aucune prédiction n'est journalisée (EX-08).
+    restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U velov -d velov"]
       interval: 5s
@@ -25,8 +27,13 @@ services:
     image: ${API_IMAGE:-velov-api:${VERSION:-dev}-${GIT_COMMIT:-unknown}}
     environment:
       DATABASE_URL: postgresql://velov:${POSTGRES_PASSWORD}@db:5432/velov
+      # TP8 : clé exigée sur /v1/predict ; sans elle l'API refuse de démarrer. Valeur dans .env, jamais dans git.
+      API_KEY: ${API_KEY:?API_KEY absente de .env (openssl rand -hex 32)}
+      RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-1200}
     ports:
       - "${API_PORT:-8000}:8000"
+    # Redémarre après un plantage ou un reboot de la VM (EX-09) ; un docker compose stop reste respecté.
+    restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
