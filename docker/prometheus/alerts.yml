@@ -106,3 +106,10 @@ groups:
         annotations:
           summary: "dbt build n'a pas tourné depuis plus de 3 h"
           runbook: "docs/runbook.md, section 7 : crontab -l, logs/dbt_build.log"
+
+      - alert: CapteurBloque
+        expr: velov_capteurs_bloques > 0
+        labels: {severity: data}
+        annotations:
+          summary: "{{ $value }} station(s) au capteur figé depuis au moins 12 relevés (test dbt capteur_bloque)"
+          runbook: "docs/runbook.md, section 7 : « Capteur bloqué »"
