@@ -94,6 +94,11 @@ Sur la VM (le serveur MLflow y est joignable, `MLFLOW_TRACKING_URI=http://127.0.
 ## 7. Pipeline de données (S3)
 
 ### La collecte s'est arrêtée
+
+Signal : l'alerte `CollecteArretee` (dernier relevé de plus de 3 h, lu par `dbt source freshness` à chaque
+build horaire ; détail dans `logs/dbt_freshness.last.txt`). Vérifier à la main :
+`cd dbt && dbt source freshness --profiles-dir .` (PASS si le dernier relevé a moins de 2 h).
+
 | Étape | Commande | Attendu |
 |---|---|---|
 | Le collecteur tourne | `docker compose --profile collect ps collector` | `Up` |
@@ -203,6 +208,7 @@ Règles : `docker/prometheus/alerts.yml`, vérifiées par
 | `LatenceHorsSLO` | moins de 95 % des `/v1/predict` sous 200 ms pendant 5 min | panneau « Débit par route » : le débit dépasse-t-il ~35 req/s ? | section 8, « près du plafond » ; si le débit est normal : `docker stats`, journaux du proxy (`rt` vs `urt`) |
 | `Erreurs5xx` | plus de 1 % de 5xx sur `/v1/predict` pendant 5 min | `docker compose logs api \| grep -i error` | base indisponible ou modèle : section 4 ; après une livraison : retour arrière immédiat (section 9) |
 | `LatenceBudgetBrule` | plus de 30 % de requêtes lentes sur 1 h **et** sur 5 min | comme `LatenceHorsSLO` | c'est le signal à traiter en premier : le budget du mois fond |
+| `CollecteArretee` | le dernier relevé de `bronze.station_status` a plus de 3 h | `docker compose --profile collect ps collector` | section 7, « La collecte s'est arrêtée » ; un relevé manqué est perdu : relancer d'abord |
 | `ModeleDegrade` | le dernier `velov.monitor` a levé une alerte (code 1) | `reports/<date>/monitor.txt` | tableau « Le modèle » ci-dessous |
 | `MonitorAbsent` | aucun monitor ayant jugé le modèle depuis 26 h | `tail logs/monitor.log`, `crontab -l` | `logs/monitor.last.txt` ; `RIEN-À-JUGER` : l'API ne journalise plus (section 4) |
 | `DbtBuildEnEchec` | le dernier `dbt build` planifié a échoué | `logs/dbt_build.last.txt` | section 7, « `dbt build` échoue » |
