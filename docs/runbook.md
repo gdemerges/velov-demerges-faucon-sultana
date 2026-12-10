@@ -153,7 +153,9 @@ Vérifier ensuite l'idempotence : `./scripts/check_idempotence.sh`.
   2. vérifier que le conteneur n'est pas bridé : `docker exec <api> cat /sys/fs/cgroup/cpu.stat` (`nr_throttled`) ;
      `ORT_INTRA_OP_THREADS` doit valoir 1 ;
   3. ajouter un worker et un cœur (`compose.workers.yaml`, `docker update --cpus 2`) en surveillant la mémoire
-     (~100 Mo par worker) ;
+     (~100 Mo par worker : 211 Mio mesurés à deux workers contre 99 à un). Gain mesuré à 150 usagers :
+     **117 req/s au lieu de 74, p95 550 ms au lieu de 1 400 ms**. Ça repousse le plafond mais ne suffit pas à
+     tenir le SLO à 150 usagers : prévenir avant d'atteindre ~100 req/s, même à deux workers ;
   4. la journalisation (75 % du temps d'une prédiction) est le prochain goulot : pool de connexions.
 
 ## 9. Remplacer le modèle : stratégie et retour arrière (EX-18)
