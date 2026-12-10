@@ -343,18 +343,35 @@ Seul changement par rapport à `w1fix` : `compose.workers.yaml` (`--workers 2`) 
 |---|---|---|---|---|---|---|---|
 | 10 | 950 | 0.0 | 8.7 | 59 | 65 | 70 | ok |
 | 25 | 2349 | 0.0 | 21.0 | 59 | 68 | 100 | ok |
+| 50 | — | — | — | — | — | — | non mesuré |
+| 100 | 537 | 0.0 | *66.7* | *69* | *230* | *360* | *interrompu* |
+| 150 | 14040 | 0.0 | **117.4** | 80 | **550** | 960 | KO |
 
-**Mesure interrompue après le palier 25 (manque de temps) : non concluante.** Aux paliers 10 et 25, le débit est le même qu'avec un worker (8,7 et 21 req/s) : il est fixé par les usagers (loi de Little, ~1 req/s par usager), pas par l'API. La question « le débit double-t-il ? » se tranche aux paliers 100 et 150, à relancer : `./loadtest/paliers.sh http://localhost:8000 w2`. Attendu : plafond vers 2 × 74 req/s si le CPU de l'API reste le goulot, moins si la base (35 % d'un cœur à 74 req/s) ou Locust saturent ; chaque worker charge son modèle (~100 Mo par process).
+Le palier 100 a été coupé au bout de ~8 s, pendant la montée en charge : ses chiffres (en italique) ne comptent pas.
+Le palier 150 a tourné ses 2 min complètes juste après (`results/w2/u150.log`, 17/11 15:56).
+
+**À 150 usagers, deux workers servent 117 req/s contre 74 pour un seul (× 1,6), avec un p95 de 550 ms contre
+1 400 ms.** Le débit ne double pas *dans cette mesure*, mais elle ne prouve pas que l'API plafonne : Locust est en
+boucle fermée (0,5 à 1,5 s de réflexion, 1 s en moyenne), donc par la loi de Little 150 usagers ne peuvent pas
+envoyer plus de 150 / (1 + 0,141 s de latence moyenne) ≈ 131 req/s, et le débit total mesuré (avec `/health`) est
+de 129 req/s. C'est la charge qui bloque, pas l'API. Le plafond de `w2` est donc **au-dessus de 117 req/s** ; pour
+le trancher, il faut des paliers à 200 et 300 usagers, en vérifiant que Locust reste sous 90 % de CPU.
+
+Mémoire : 211 Mio pour l'API à deux workers contre 99 Mio à un seul (`docker stats`, `results/w2/docker_stats.txt`
+relevé après le palier 25) : chaque worker charge son propre modèle (S5 · 15), la mémoire double avec eux.
 
 ### Comparaison des configurations
 
-| Config | Capacité sous le SLO | Plafond | p95 à 50 usagers |
+| Config | Capacité sous le SLO | Plafond | p95 à 150 usagers |
 |---|---|---|---|
-| w1 (ORT 20 threads) | 0 req/s | ~7 req/s | 7 200 ms |
-| w1fix (ORT 1 thread) | ~42 req/s | 74 req/s | 84 ms |
-| w2 (2 workers) | à mesurer (paliers 100-150 non faits) | — | — |
+| w1 (ORT 20 threads) | 0 req/s | ~7 req/s | 24 000 ms |
+| w1fix (ORT 1 thread, 1 cœur) | ~42 req/s | 74 req/s | 1 400 ms |
+| w2 (2 workers, 2 cœurs) | ≥ 21 req/s (paliers 50 et 100 à refaire) | > 117 req/s (non atteint) | 550 ms |
 
-Conclusion chiffrée : une modification d'une ligne (threads ORT) multiplie le plafond par 10 (7 -> 74 req/s) et ramène le p95 à 50 usagers de 7,2 s à 84 ms.
+Conclusion chiffrée : une modification d'une ligne (threads ORT) multiplie le plafond par 10 (7 -> 74 req/s) et
+ramène le p95 à 50 usagers de 7,2 s à 84 ms. Un second worker sur un second cœur ajoute au moins 58 % de débit à
+150 usagers et divise le p95 par 2,5, pour deux fois la mémoire. Reste à refaire : paliers 50 et 100 de `w2`
+(capacité sous le SLO), puis 200 et 300 (plafond).
 
 ## Optimiser le modèle (TP5, Should et Stretch)
 
