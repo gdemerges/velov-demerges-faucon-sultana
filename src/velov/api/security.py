@@ -10,6 +10,11 @@ D'où vient API_KEY :
     VM               .env (jamais dans git), lu par compose.yaml
     Fargate          Secrets Manager, injectée au démarrage de la tâche (« secrets » de taskdef.json)
 
+Rotation sans coupure : pendant la transition, API_KEY porte la NOUVELLE clé et API_KEY_PREVIOUS l'ancienne ;
+les deux sont acceptées. Le compteur velov_api_key_previous_total (/metrics) dit quand plus aucun client n'utilise
+l'ancienne : on retire alors API_KEY_PREVIOUS (runbook, section 11). En cas de fuite, on ne pose PAS
+API_KEY_PREVIOUS : l'ancienne clé doit être refusée tout de suite.
+
 Routes protégées : /v1/predict et /v1/predict/batch. Restent publiques /health et /ready (sondes de
 l'orchestrateur et du HEALTHCHECK), /v1/model (version servie, lue par release.sh et la CI) et /metrics
 (jamais exposée par le proxy, lue par Prometheus dans le réseau du compose).
@@ -25,6 +30,7 @@ import time
 from collections import defaultdict, deque
 
 from fastapi import Depends, Header, HTTPException
+from prometheus_client import Counter
 
 MIN_KEY_LENGTH = 16  # openssl rand -hex 32 en donne 64 ; « dev » ou « changeme » sont refusées
 # Stretch : requêtes par minute et par clé. 1 200/min = 20 req/s, la capacité d'une tâche sous le SLO
@@ -32,6 +38,10 @@ MIN_KEY_LENGTH = 16  # openssl rand -hex 32 en donne 64 ; « dev » ou « change
 # 1 req/s avec des pointes à ~5 req/s, soit 4 fois de marge. 0 désactive la limite (tests de charge).
 DEFAULT_RATE_LIMIT_PER_MINUTE = 1200
 WINDOW_S = 60.0
+
+PREVIOUS_KEY_USED = Counter(
+    "velov_api_key_previous", "Appels acceptés avec l'ancienne clé (API_KEY_PREVIOUS), pendant une rotation"
+)
 
 
 def check_configured() -> None:
@@ -42,16 +52,31 @@ def check_configured() -> None:
             f"API_KEY absente ou trop courte (moins de {MIN_KEY_LENGTH} caractères) : "
             "générer une clé avec `openssl rand -hex 32`"
         )
+    previous = os.environ.get("API_KEY_PREVIOUS")
+    if previous is not None and previous != "" and (len(previous) < MIN_KEY_LENGTH or previous == key):
+        raise RuntimeError("API_KEY_PREVIOUS trop courte ou identique à API_KEY : rotation mal préparée")
+
+
+def _matches(given: bytes, expected: str) -> bool:
+    # compare_digest : temps constant, la position du premier caractère faux ne se mesure pas.
+    # Comparé en octets : une chaîne non ASCII lèverait TypeError (500) au lieu d'un refus.
+    return secrets.compare_digest(given, expected.encode())
 
 
 def require_key(x_api_key: str | None = Header(default=None)) -> str:
-    """Dépendance FastAPI : 401 si l'en-tête X-API-Key manque ou ne correspond pas."""
+    """Dépendance FastAPI : 401 si l'en-tête X-API-Key manque ou ne correspond à aucune clé acceptée."""
     expected = os.environ["API_KEY"]  # KeyError si absente : voulu, check_configured l'a déjà refusée
-    # compare_digest : temps constant, la position du premier caractère faux ne se mesure pas.
-    # Comparé en octets : une chaîne non ASCII lèverait TypeError (500) au lieu d'un refus.
-    if x_api_key is None or not secrets.compare_digest(x_api_key.encode(), expected.encode()):
-        raise HTTPException(status_code=401, detail="clé absente ou invalide", headers={"WWW-Authenticate": "ApiKey"})
-    return x_api_key
+    previous = os.environ.get("API_KEY_PREVIOUS", "")
+    if x_api_key is not None:
+        given = x_api_key.encode()
+        # Les deux comparaisons sont toujours faites : la durée ne dit pas laquelle des clés a été reconnue.
+        current_ok, previous_ok = _matches(given, expected), bool(previous) and _matches(given, previous)
+        if current_ok:
+            return x_api_key
+        if previous_ok:
+            PREVIOUS_KEY_USED.inc()
+            return x_api_key
+    raise HTTPException(status_code=401, detail="clé absente ou invalide", headers={"WWW-Authenticate": "ApiKey"})
 
 
 class SlidingWindowLimiter:

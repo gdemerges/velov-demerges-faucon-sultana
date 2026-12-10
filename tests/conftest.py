@@ -21,6 +21,8 @@ def api_key(monkeypatch) -> str:
 
     monkeypatch.setenv("API_KEY", TEST_API_KEY)
     monkeypatch.delenv("RATE_LIMIT_PER_MINUTE", raising=False)
+    monkeypatch.delenv("API_KEY_PREVIOUS", raising=False)
+    monkeypatch.delenv("EXPECTED_MODEL_SHA256", raising=False)
     LIMITER.reset()  # le compteur vit dans le process : un test ne doit pas hériter des appels du précédent
     return TEST_API_KEY
 
