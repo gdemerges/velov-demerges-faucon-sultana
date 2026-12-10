@@ -142,6 +142,21 @@ Vérifier ensuite l'idempotence : `./scripts/check_idempotence.sh`.
 | `SKIP relation gold...` | un test silver est en échec en amont | gold garde sa dernière version valide ; traiter l'échec silver |
 | `train --from-gold` : `SchemaErrors` | table gold hors contrat | l'entraînement s'arrête volontairement (EX-12) ; lire le détail des violations |
 
+### Capteur bloqué
+
+Le test dbt `capteur_bloque` (avertissement, il ne bloque pas gold) liste les stations dont `bikes_available` est
+identique depuis au moins 12 relevés consécutifs et l'est encore au dernier relevé, hors station vide ou pleine.
+`scripts/dbt_build.sh` pousse leur nombre (`velov_capteurs_bloques`, -1 si le test n'a pas tourné) ; l'alerte
+`CapteurBloque` part sur Discord dès le build suivant.
+
+- Voir les stations : `cd dbt && dbt show --profiles-dir . --select capteur_bloque` (station, valeur figée, depuis
+  quand, nombre de relevés).
+- Conduite : vérifier que la source renvoie bien la même valeur au relevé suivant
+  (`python -m velov.ingest --source grandlyon` fait un relevé immédiat) ; si oui, ouvrir un ticket au gestionnaire et exclure la station de l'analyse des alertes du
+  monitor (section 10) ; ne pas réentraîner.
+- Seuil de 12 relevés choisi sur l'historique simulé (palier normal le plus long : 10 h). Sur les vraies stations,
+  si l'alerte se déclenche sur des stations calmes la nuit, relever le seuil dans `dbt/tests/capteur_bloque.sql`.
+
 ## 8. Performance et capacité (EX-16)
 
 - **SLO** : 95 % des `POST /v1/predict` sous **200 ms**, moins de **1 %** d'erreurs.
@@ -205,6 +220,7 @@ Règles : `docker/prometheus/alerts.yml`, vérifiées par
 | `MonitorAbsent` | aucun monitor ayant jugé le modèle depuis 26 h | `tail logs/monitor.log`, `crontab -l` | `logs/monitor.last.txt` ; `RIEN-À-JUGER` : l'API ne journalise plus (section 4) |
 | `DbtBuildEnEchec` | le dernier `dbt build` planifié a échoué | `logs/dbt_build.last.txt` | section 7, « `dbt build` échoue » |
 | `DbtBuildAbsent` | aucun `dbt build` depuis 3 h | `crontab -l`, `systemctl status cron` | relancer `scripts/dbt_build.sh` à la main |
+| `CapteurBloque` | au moins une station figée depuis 12 relevés (test dbt `capteur_bloque`) | `dbt show --select capteur_bloque` | section 7, « Capteur bloqué » |
 
 **Notifications Discord.** Prometheus envoie les alertes à Alertmanager (`docker/alertmanager/alertmanager.yml`),
 qui les regroupe et poste dans le salon Discord de l'équipe, avec un second message quand l'alerte retombe.
