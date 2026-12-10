@@ -601,3 +601,20 @@ exercices/         démo pickle (S1)
 Chaque activité indique son mode : **sans IA**, **IA déclarée** ou **IA imposée**.
 En mode IA déclarée, ajoutez dans la description de vos commits ou de votre rendu :
 outil utilisé, ce que vous lui avez demandé, ce que vous avez vérifié ou corrigé.
+
+### Passe d'amélioration après le TP7 (IA déclarée)
+
+Claude Code (Opus 5.5) a relu le projet contre les énoncés des TP1 à TP7, écrit les correctifs et préparé les
+commits ; le trinôme les a relus avant de les committer. Ce qui a été vérifié, et comment :
+
+| Changement | Vérification |
+|---|---|
+| 422 sans recopier la valeur refusée (EX-01, correction du TP1, cas 5) | `NaN`, `Infinity` et `-Infinity` donnaient une 500 avant ; les nouveaux tests échouent sans le correctif, passent avec ; l'image construite répond 422 |
+| Avertissements traités comme des erreurs (TP1, cas 3), signature MLflow en float64 | `pytest` : 90 tests au vert, aucun avertissement de notre code |
+| Étape 4 du TP5 conclue avec le palier 150 de `w2` | chiffres relus dans `results/w2/u150_stats.csv` ; loi de Little recalculée à la main |
+| Tests unitaires des alertes, job CI `supervision` | `promtool test rules` et `check config` : SUCCESS (prom/prometheus:v3.13.5) ; `nginx -t` : OK |
+| Fraîcheur de bronze, alerte `CollecteArretee` | sur une base PostgreSQL jetable : `ERROR STALE` sur l'historique simulé, `pass` avec un relevé de l'heure ; `dbt build` : `PASS=34` |
+| `.dockerignore`, HEALTHCHECK, `restart` du compose | image construite, `/ready` en 200 ; `docker compose config` sur les trois fichiers : OK |
+
+Non vérifié ici : la CI sur GitHub (à lire après le push) et le comportement sur la VM (redémarrage, alerte
+`CollecteArretee` après un vrai arrêt du collecteur).
